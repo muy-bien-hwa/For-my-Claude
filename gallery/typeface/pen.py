@@ -116,6 +116,95 @@ def place(skel, box, round_r=0.0):
     return out
 
 
+# ── 운필 — 획을 따라 굵기가 변한다 ─────────────────────────────────
+# 기필(起筆) 붓을 대는 곳 · 행필(行筆) 지나가는 중간 · 수필(收筆) 거두는 끝.
+# 셋의 굵기가 다르다. 이것이 손글씨와 기하 글꼴을 가르는 가장 큰 차이다.
+#
+# 실측 (300px 래스터, 획 방향으로 돌려 세로 두께를 셈)
+#   나눔손글씨 붓  ㅡ ▄▅▆▇█████▇▇▆▆▅▄▂  변조 4.4배   ㅣ 변조 6.8배
+#   나눔손글씨 펜  ㅡ ▅▇████████████▇▅  변조 1.8배
+#   개구          ㅡ ▇███▇█▇█▇▇█████▇  변조 1.2배   ← 디자인된 손글씨
+#   나눔고딕       ㅡ ████████████████  변조 1.1배
+#
+# 붓은 들어가서(기필) 눌렀다가(행필) 들어올리며 뺀다(수필).
+# 정점이 앞쪽 1/3 에 있고 끝으로 갈수록 가늘어진다.
+
+
+def _smoothstep(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def wprofile(st, w):
+    """획을 따라가는 굵기 함수. 없으면 일정한 굵기."""
+    m = st.get('mod')
+    if not m:
+        return lambda t: w
+    e = m.get('entry', 1.0)        # 기필 — 붓을 대는 곳
+    pk = m.get('peak', 0.32)       # 정점 자리
+    top = m.get('top', 1.0)        # 행필 — 가장 두꺼운 곳
+    ex = m.get('exit', 1.0)        # 수필 — 거두는 끝
+    def f(t):
+        if t <= pk:
+            r = e + (top - e) * _smoothstep(t / pk if pk > 0 else 1.0)
+        else:
+            r = top + (ex - top) * _smoothstep((t - pk) / (1 - pk) if pk < 1 else 1.0)
+        return w * r
+    return f
+
+
+def _resample(pts, n):
+    """중심선을 길이 기준으로 고르게 다시 찍는다."""
+    L = [0.0]
+    for i in range(1, len(pts)):
+        L.append(L[-1] + math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]))
+    T = L[-1]
+    if T <= 0:
+        return [pts[0]] * n
+    out, j = [], 0
+    for i in range(n):
+        s = T * i / (n - 1)
+        while j < len(L) - 2 and L[j+1] < s:
+            j += 1
+        seg = L[j+1] - L[j] or 1.0
+        u = (s - L[j]) / seg
+        out.append((pts[j][0] + (pts[j+1][0] - pts[j][0]) * u,
+                    pts[j][1] + (pts[j+1][1] - pts[j][1]) * u))
+    return out
+
+
+def vstroke(pts, wfn, n=56, cap='round'):
+    """굵기가 변하는 획 하나를 윤곽 다각형으로. 중심선 양옆으로 법선만큼 민다."""
+    q = _resample(pts, n)
+    left, right = [], []
+    for i, p in enumerate(q):
+        t = i / (n - 1)
+        a = q[max(i - 1, 0)]
+        b = q[min(i + 1, n - 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / d, dx / d
+        h = wfn(t) / 2.0
+        if cap == 'round' and (i == 0 or i == n - 1):
+            h *= 0.82                       # 끝을 살짝 오므려 둥글게 맺는다
+        left.append((p[0] + nx * h, p[1] + ny * h))
+        right.append((p[0] - nx * h, p[1] - ny * h))
+    return left + right[::-1]
+
+
+def tilt_stroke(pts, deg):
+    """제 무게중심을 축으로 세로 밀기. 가로획은 기울고 세로획은 그대로다.
+
+    궁체 필사본의 수평 획이 10~12도 올라간다. 손글씨 글꼴 실측도
+    나눔붓 +11도 · 나눔펜 +14도. 기계 글꼴은 0도다.
+    """
+    if not deg:
+        return pts
+    k = math.tan(math.radians(deg))
+    cx = sum(p[0] for p in pts) / len(pts)
+    return [(x, y + (x - cx) * k) for x, y in pts]
+
+
 # ── 굵기 입히기 ────────────────────────────────────────────────────
 def _offset(paths_closed, w, k):
     """꺾은선 목록에 굵기 w 를 입힌다. k 는 세로 늘임(광학 보정).
@@ -211,10 +300,33 @@ def ink(elems, st):
     """
     w = st['w']
     k = 1.0 / st.get('hw', 1.0)
-    lines, bez = [], []
+    deg = st.get('tilt', 0.0)
+    lines, bez, var = [], [], []
     for e in elems:
         if e[0] == 'L':
-            lines.append((e[1], e[2], e[3]))
+            q = tilt_stroke(e[1], deg) if (deg and not e[2]) else e[1]
+            if st.get('mod') and not e[2] and len(q) >= 2:
+                var.append((q, e[3]))        # 굵기가 변하는 획
+            else:
+                lines.append((q, e[2], e[3]))
+        elif st.get('mod'):
+            # 손글씨의 ㅇ 은 한 번에 돌려 긋는다. 시작과 끝의 굵기가 다르고
+            # 끝이 시작을 살짝 지나쳐 겹친다. 균일한 타원 고리는 기계적이다.
+            _, cx, cy, rx, ry = e
+            lo, hi = st.get('ring_lo', 0.72), st.get('ring_hi', 2.05)
+            a = max(lo, min(hi, (rx / ry) if ry else 1.0))
+            if rx / max(ry, 1e-6) > a:
+                rx = ry * a
+            else:
+                ry = rx / a
+            o = st.get('overshoot', 0.0) * min(rx, ry)
+            rx, ry = rx + o, ry + o
+            st0 = math.radians(st.get('ring_start', 118.0))
+            sw = math.radians(st.get('ring_sweep', 372.0))
+            n = 44
+            ring_pts = [(cx + rx * math.cos(st0 + sw * i / (n - 1)),
+                         cy + ry * math.sin(st0 + sw * i / (n - 1))) for i in range(n)]
+            var.append((ring_pts, 'round'))
         else:
             _, cx, cy, rx, ry = e
             # 고리도 제 비율 한계를 지킨다. 납작한 상자에서 선이 되지 않게.
@@ -225,7 +337,15 @@ def ink(elems, st):
             elif rx / max(ry, 1e-6) < a:
                 ry = rx / a
             bez.extend(ring(cx, cy, rx, ry, w, st.get('overshoot', 0.0) * min(rx, ry)))
-    polys = clean(union(_offset(lines, w, k)), w) if lines else []
+    cs = _offset(lines, w, k) if lines else []
+    if var:
+        wf = wprofile(st, w)
+        for q, cap in var:
+            # 세로로 늘였다 줄여 가로획만 얇게 (광학 보정) — 오프셋과 같은 원리
+            qs = [(x, y * k) for x, y in q]
+            o = vstroke(qs, wf, cap=('round' if cap == 'round' else 'butt'))
+            cs.append([(x, y / k) for x, y in o])
+    polys = clean(union(cs), w) if cs else []
     return polys, bez
 
 
