@@ -27,25 +27,37 @@ BOT = hangul.BOT * A          # -75
 LEFT = hangul.LEFT
 RIGHT = hangul.RIGHT
 
-# 자모가 세로로 요구하는 최소 먹물 높이 (획 굵기의 배수).
-# 속공간 하한 0.78w 에서 역산한 값이다. 예를 들어 ㅂ 은
-#   아래 속공간 = 0.47h - hw >= 0.78w  ->  h >= 3.66w  ->  먹물 4.66w
-# 눈대중이 아니라 계산이므로, 자모 모양을 바꾸면 여기도 다시 풀어야 한다.
-NEED = {
-    'ㄱ': 2.4, 'ㄴ': 2.4, 'ㄷ': 3.0, 'ㄹ': 5.0, 'ㅁ': 3.0,
-    'ㅂ': 4.7, 'ㅅ': 2.6, 'ㅇ': 3.0, 'ㅈ': 3.6, 'ㅊ': 4.6,
-    'ㅋ': 4.3, 'ㅌ': 5.0, 'ㅍ': 3.0, 'ㅎ': 5.9,
+# 자모가 세로로 요구하는 최소 먹물 높이 = A + B x (속공간 하한).
+# 눈대중이 아니라 역산이다. 예를 들어 ㅂ 은
+#   아래 속공간 = 0.47h - hw >= floor x w  ->  먹물 >= 3.0 + 2.13 x floor
+# 속공간 하한은 성격마다 다르다:
+#   본문 고딕 0.78 (Pretendard 실측 하한 0.85, 나눔고딕 0.81)
+#   손글씨   0.55 (개구 0.70, 나눔붓 0.66, 나눔펜 0.40)
+#   임팩트   0.18 (Black Han Sans 실측 0.18)
+NEED_AB = {
+    'ㄱ': (2.40, 0.00), 'ㄴ': (2.40, 0.00), 'ㄷ': (2.00, 1.00),
+    'ㄹ': (3.20, 2.30), 'ㅁ': (2.20, 1.00), 'ㅂ': (3.00, 2.13),
+    'ㅅ': (2.60, 0.00), 'ㅇ': (2.20, 1.00), 'ㅈ': (3.60, 0.00),
+    'ㅊ': (4.60, 0.00), 'ㅋ': (2.77, 1.89), 'ㅌ': (3.20, 2.30),
+    'ㅍ': (2.20, 1.00), 'ㅎ': (5.10, 1.00),
 }
 
+FLOOR = 0.78                  # 속공간 하한 (w 배수) — 기본값은 본문 고딕
 GAP = 1.00                    # 요소 사이 최소 틈 (w 배수)
 TICK = 1.15                   # 짧은기둥 최소 길이 (w 배수)
 
 
-def need(key):
+def _one(key, floor):
+    a, b = NEED_AB.get(key, (2.5, 1.0))
+    return a + b * floor
+
+
+def need(key, st=None):
+    floor = (st or {}).get('floor', FLOOR)
     if key in skel.PAIRS:
         a, b = skel.PAIRS[key]
-        return max(NEED.get(a, 3.0), NEED.get(b, 3.0))
-    return NEED.get(key, 3.0)
+        return max(_one(a, floor), _one(b, floor))
+    return _one(key, floor)
 
 
 def bands(lo, hi, items):
@@ -71,6 +83,12 @@ def bands(lo, hi, items):
 
 
 # ── 짜임 ───────────────────────────────────────────────────────────
+def _p(st):
+    """성격에서 글자틀 값을 꺼낸다."""
+    return (st.get('gap', GAP), st.get('tick', TICK),
+            st.get('top', hangul.TOP) * A, st.get('bot', hangul.BOT) * A)
+
+
 def layout(ch, st):
     parts = hangul.decompose(ch)
     if not parts:
@@ -92,27 +110,31 @@ def layout(ch, st):
 
 def _vert(cho, jung, jong, form, st, w, hw):
     """가로모임 — 기둥이 오른쪽. 세로 여유가 넉넉한 짜임."""
+    gap, tick, TOPy, BOTy = _p(st)
+    cho_top = st.get('cho_top', 0.895) * A
+
     has = bool(jong)
     elems = []
     if has:
-        jb, gb, cb = bands(BOT, TOP, [
-            (need(cho) * w, 1.0),
-            (GAP * w, 0.30),
-            (need(jong) * w, 0.85),
-        ][::-1])[::-1] if False else bands(BOT, TOP, [
-            (need(cho) * w, 1.0),          # 위: 초성
-            (GAP * w, 0.30),               # 틈
-            (need(jong) * w, 0.85),        # 아래: 받침
+        jb, gb, cb = bands(BOTy, TOPy, [
+            (need(cho, st) * w, 1.0),
+            (gap * w, 0.30),
+            (need(jong, st) * w, 0.85),
+        ][::-1])[::-1] if False else bands(BOTy, TOPy, [
+            (need(cho, st) * w, 1.0),          # 위: 초성
+            (gap * w, 0.30),               # 틈
+            (need(jong, st) * w, 0.85),        # 아래: 받침
         ])
         cho_box = (LEFT * A, jb[0], form['cho_r'] * A, jb[1])
         jtop = cb[1]
-        y0, y1 = jtop + GAP * w * 0.55, TOP
-        jong_box = (hangul.JONG_X[hangul.JONG_GROUP[jung]][0] * A, BOT,
+        y0, y1 = jtop + gap * w * 0.55, TOPy
+        jong_box = (hangul.JONG_X[hangul.JONG_GROUP[jung]][0] * A, BOTy,
                     hangul.JONG_X[hangul.JONG_GROUP[jung]][1] * A, cb[1])
     else:
         # 민글자: Pretendard 실측 0.101 ~ 0.805
-        cho_box = (LEFT * A, 0.101 * A, form['cho_r'] * A, 0.805 * A)
-        y0, y1 = BOT, TOP
+        cy = st.get('cho_v', (0.101, 0.805))
+        cho_box = (LEFT * A, cy[0] * A, form['cho_r'] * A, cy[1] * A)
+        y0, y1 = BOTy, TOPy
         jong_box = None
 
     for x in form['stems']:
@@ -138,25 +160,28 @@ def _bars(form, y0, y1, shift=0.0, scale=1.0):
 
 def _horz(cho, jung, jong, form, st, w, hw):
     """세로모임 — 가로줄기가 아래. 세로가 가장 빡빡한 짜임."""
+    gap, tick, TOPy, BOTy = _p(st)
+    cho_top = st.get('cho_top', 0.895) * A
+
     has = bool(jong)
     down = form['tick'] < 0
     flat = form['tick'] == 0
-    vneed = hw + (0 if flat else TICK * w)
-    top = 0.895 * A
-    bot = BOT if (has or not down) else -0.105 * A
+    vneed = hw + (0 if flat else tick * w)
+    top = cho_top
+    bot = BOTy if (has or not down) else st.get('desc', -0.105) * A
 
     if has:
-        cb, g1, vb, g2, jb = bands(BOT, top, [
-            (need(cho) * w, 1.0),
-            (GAP * w, 0.22),
+        cb, g1, vb, g2, jb = bands(BOTy, top, [
+            (need(cho, st) * w, 1.0),
+            (gap * w, 0.22),
             (vneed, 0.30),
-            (GAP * w, 0.22),
-            (need(jong) * w, 0.85),
+            (gap * w, 0.22),
+            (need(jong, st) * w, 0.85),
         ])
     else:
         cb, g1, vb = bands(bot, top, [
-            (need(cho) * w, 1.0),
-            (GAP * w, 0.25),
+            (need(cho, st) * w, 1.0),
+            (gap * w, 0.25),
             (vneed, 0.55),
         ])
         jb = None
@@ -182,7 +207,7 @@ def _horz(cho, jung, jong, form, st, w, hw):
     jong_box = None
     if has:
         gx = hangul.JONG_X[hangul.JONG_GROUP[jung]]
-        jong_box = (gx[0] * A, BOT, gx[1] * A, jb[1])
+        jong_box = (gx[0] * A, BOTy, gx[1] * A, jb[1])
     return {'cho': (cho, cho_box), 'jung': elems,
             'jong': (jong, jong_box) if has else None}
 
@@ -194,34 +219,37 @@ def _mixed(cho, jung, jong, form, st, w, hw):
     1세대는 빈 띠를 '찾아' 끼워 넣다가 자리가 없으면 초성 위에 얹어 버렸다.
     2세대는 곁줄기에 **제 띠를 미리 배정**한다. 자리는 언제나 있다.
     """
+    gap, tick, TOPy, BOTy = _p(st)
+    cho_top = st.get('cho_top', 0.895) * A
+
     has = bool(jong)
     hform = hangul.V_FORMS[form['h']]
     vform = hangul.V_FORMS[form['v']]
     down = hform['tick'] < 0
     flat = hform['tick'] == 0
-    vneed = hw + (0 if flat else TICK * w * 0.85)
+    vneed = hw + (0 if flat else tick * w * 0.85)
     lefts = [h for d, h in vform['bars'] if d < 0]
     nl = len(lefts)
-    top = 0.895 * A
+    top = cho_top
 
-    items = [(need(cho) * w, 1.0), (GAP * w, 0.22)]
+    items = [(need(cho, st) * w, 1.0), (gap * w, 0.22)]
     i_side = None
     if nl:
         i_side = len(items)
-        items.append((nl * hw + (nl - 1) * GAP * w, 0.12))
-        items.append((GAP * w, 0.22))
+        items.append((nl * hw + (nl - 1) * gap * w, 0.12))
+        items.append((gap * w, 0.22))
     i_v = len(items)
     items.append((vneed, 0.25))
     if has:
-        items.append((GAP * w, 0.22))
-        items.append((need(jong) * w, 0.85))
-    bb = bands(BOT, top, items)
+        items.append((gap * w, 0.22))
+        items.append((need(jong, st) * w, 0.85))
+    bb = bands(BOTy, top, items)
     cb, vb = bb[0], bb[i_v]
     jb = bb[-1] if has else None
 
     stems = list(vform['stems'])
-    sy0 = (jb[1] + GAP * w * 0.55) if has else BOT
-    elems = [('stem', x * A, sy0, TOP) for x in stems]
+    sy0 = (jb[1] + gap * w * 0.55) if has else BOTy
+    elems = [('stem', x * A, sy0, TOPy) for x in stems]
 
     bar_x1 = (min(stems) - hangul.M_GAP) * A
     bx0 = (hangul.H_SPAN[0] - 0.01) * A
@@ -243,7 +271,7 @@ def _mixed(cho, jung, jong, form, st, w, hw):
     for d, h in vform['bars']:
         if d < 0:
             continue
-        yy = sy0 + (TOP - sy0) * h
+        yy = sy0 + (TOPy - sy0) * h
         elems.append(('bar', stems[0] * A, RIGHT * A, yy) if d > 0
                      else ('bar', stems[0] * A, stems[1] * A, yy))
     # 왼쪽 곁줄기는 제 띠 안에 고르게
@@ -258,6 +286,6 @@ def _mixed(cho, jung, jong, form, st, w, hw):
     jong_box = None
     if has:
         gx = hangul.JONG_X[hangul.JONG_GROUP[jung]]
-        jong_box = (gx[0] * A, BOT, gx[1] * A, jb[1])
+        jong_box = (gx[0] * A, BOTy, gx[1] * A, jb[1])
     return {'cho': (cho, cho_box), 'jung': elems,
             'jong': (jong, jong_box) if has else None}

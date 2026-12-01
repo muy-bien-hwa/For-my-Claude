@@ -41,36 +41,55 @@ def _in(box, w):
     return (x0 + h, y0 + h, x1 - h, y1 - h)
 
 
-def _u(box, w, skel):
-    """단위 뼈대를 먹물 상자에 앉힌다."""
-    return pen.place(skel, _in(box, w))
+def _caps(els, cap):
+    """성격이 정한 획 끝으로 바꾼다. 일부러 butt 로 둔 것은 건드리지 않는다."""
+    if cap == 'square':
+        return els
+    return [(e[0], e[1], e[2], cap) if (e[0] == 'L' and e[3] == 'square') else e
+            for e in els]
+
+
+def _u(box, w, skel, st=None):
+    """단위 뼈대를 먹물 상자에 앉힌다.
+
+    st['round'] 가 0 보다 크면 중심선의 모서리를 둥글린다 (w 배수).
+    손글씨 성격은 여기서 획이 흐르게 된다.
+    """
+    st = st or {}
+    r = st.get('round', 0.0) * w
+    return _caps(pen.place(skel, _in(box, w), r), st.get('cap', 'square'))
 
 
 # ── 기본 자음 ──────────────────────────────────────────────────────
 def _giyeok(box, st):
-    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1, 0))])
+    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1, 0))], st)
 
 
 def _nieun(box, st):
-    return _u(box, st['w'], [pen.L((0, 1), (0, 0), (1, 0))])
+    return _u(box, st['w'], [pen.L((0, 1), (0, 0), (1, 0))], st)
 
 
 def _digeut(box, st):
-    return _u(box, st['w'], [pen.L((1, 1), (0, 1), (0, 0), (1, 0))])
+    return _u(box, st['w'], [pen.L((1, 1), (0, 1), (0, 0), (1, 0))], st)
 
 
 def _rieul(box, st):
     # 한 붓으로 쓴다: 위 가로 → 오른쪽 내려 → 가운데 가로 → 왼쪽 내려 → 아래 가로
-    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1, .5), (0, .5), (0, 0), (1, 0))])
+    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1, .5), (0, .5), (0, 0), (1, 0))], st)
 
 
 def _mieum(box, st):
-    return _u(box, st['w'], [pen.L((0, 0), (0, 1), (1, 1), (1, 0), closed=True)])
+    return _u(box, st['w'], [pen.L((0, 0), (0, 1), (1, 1), (1, 0), closed=True)], st)
 
 
 def _bieup(box, st):
     return _u(box, st['w'], [pen.L((0, 1), (0, 0), (1, 0), (1, 1)),
-                             pen.L((0, .47), (1, .47))])
+                             pen.L((0, .47), (1, .47))], st)
+
+
+def _pl(st, skel, box):
+    r = st.get('round', 0.0) * st['w']
+    return _caps(pen.place(skel, box, r), st.get('cap', 'square'))
 
 
 def _siot_legs(box, st, top=1.0):
@@ -82,7 +101,7 @@ def _siot_legs(box, st, top=1.0):
     lx = 0.0 - sp
     bx, by = ax + (lx - ax) * t, ay + (0 - ay) * t
     rx = 1.0 + sp
-    return pen.place([pen.L((ax, ay), (lx, 0)), pen.L((bx, by), (rx, 0))], b)
+    return _pl(st, [pen.L((ax, ay), (lx, 0)), pen.L((bx, by), (rx, 0))], b)
 
 
 def _siot(box, st):
@@ -91,12 +110,12 @@ def _siot(box, st):
 
 def _ieung(box, st):
     b = _in(box, st['w'])
-    return [pen.O(.5, .5, .5, .5)] and pen.place([pen.O(.5, .5, .5, .5)], b)
+    return pen.place([pen.O(.5, .5, .5, .5)], b)
 
 
 def _jieut(box, st):
     b = _in(box, st['w'])
-    return pen.place([pen.L((0, 1), (1, 1))], b) + _siot_legs(box, st, 1.0)
+    return _pl(st, [pen.L((0, 1), (1, 1))], b) + _siot_legs(box, st, 1.0)
 
 
 def _crown(box, st, bar):
@@ -109,8 +128,8 @@ def _crown(box, st, bar):
     cx = (x0 + x1) / 2
     # 꼭지는 가로줄기 **위에만** 얹힌다. 네모 캡을 쓰면 줄기 아래로 w/2 더
     # 내려가 십자가처럼 보인다. 그래서 butt 로 끊는다.
-    el = [pen.L((cx, y1), (cx, bar_y), cap='butt'),
-          pen.L((x0 + w / 2, bar_y), (x1 - w / 2, bar_y))]
+    el = _caps([pen.L((cx, y1), (cx, bar_y), cap='butt'),
+                pen.L((x0 + w / 2, bar_y), (x1 - w / 2, bar_y))], st.get('cap', 'square'))
     return el, bar_y - hw / 2
 
 
@@ -137,17 +156,17 @@ def _hieut(box, st):
 
 def _kiyeok(box, st):
     b = _in(box, st['w'])
-    return pen.place([pen.L((0, 1), (1, 1), (1, 0)), pen.L((0, .47), (1, .47))], b)
+    return _pl(st, [pen.L((0, 1), (1, 1), (1, 0)), pen.L((0, .47), (1, .47))], b)
 
 
 def _tieut(box, st):
     b = _in(box, st['w'])
-    return pen.place([pen.L((1, 1), (0, 1), (0, 0), (1, 0)), pen.L((0, .5), (1, .5))], b)
+    return _pl(st, [pen.L((1, 1), (0, 1), (0, 0), (1, 0)), pen.L((0, .5), (1, .5))], b)
 
 
 def _pieup(box, st):
     b = _in(box, st['w'])
-    return pen.place([pen.L((0, 1), (1, 1)), pen.L((0, 0), (1, 0)),
+    return _pl(st, [pen.L((0, 1), (1, 1)), pen.L((0, 0), (1, 0)),
                       pen.L((.27, 1), (.27, 0)), pen.L((.73, 1), (.73, 0))], b)
 
 

@@ -8,15 +8,56 @@
 자음은 제 상자를 채워야 하므로 cap='square' (skel 기본값).
 """
 
-import frame, skel, pen
+import math, frame, skel, pen
 
 ADVANCE = 880.0          # 자폭 (좌표 단위). em 은 upm 에서 정한다.
 SPACE = 300.0            # 띄어쓰기
 UPM = 1000               # 폰트 em. 자폭 = 880/1000 = 0.88em
 
 
-def advance(ch):
-    return SPACE if ch == ' ' else ADVANCE
+def advance(ch, st=None):
+    st = st or {}
+    return (st.get('space', SPACE) if ch == ' '
+            else st.get('advance', ADVANCE))
+
+
+def _wobble(ch, st, el):
+    """음절마다 조금씩 흔든다 — 손글씨는 글자가 글줄 위에서 춤춘다.
+
+    나눔펜·나눔붓·개구 실측: 윗선이 ±0.06~0.08 자폭, 아랫선이 ±0.11~0.12 자폭
+    흔들린다. 기계 글꼴(Black Han Sans ±0.001)과 갈리는 가장 큰 차이다.
+
+    음절 코드에서 값을 뽑으므로 같은 글자는 언제나 같은 모양이다.
+    """
+    j = st.get('wobble') or {}
+    slant = st.get('slant', 0.0)      # 오른쪽으로 기운 정도 (도)
+    gscale = st.get('gscale', 1.0)    # 글자를 자폭 안에서 줄인다 = 여백
+    if not j and not slant and gscale == 1.0:
+        return el
+    h = (ord(ch) * 2654435761) & 0xFFFFFFFF
+    def r(k):
+        return (((h >> (k * 5)) & 1023) / 511.5) - 1.0
+    A = st.get('advance', ADVANCE)
+    dx = r(0) * j.get('x', 0.0) * A
+    dy = r(1) * j.get('y', 0.0) * A
+    sy = gscale * (1.0 + r(2) * j.get('h', 0.0))
+    sx = gscale * (1.0 + r(3) * j.get('w', 0.0))
+    th = math.radians(r(4) * j.get('rot', 0.0))
+    sh = math.tan(math.radians(slant))
+    cx, cy = A / 2, A * 0.42
+    co, si = math.cos(th), math.sin(th)
+    def t(p):
+        x, y = (p[0] - cx) * sx, (p[1] - cy) * sy
+        x, y = x * co - y * si, x * si + y * co
+        return (cx + x + y * sh + dx, cy + y + dy)      # 기울이기는 마지막에
+    out = []
+    for e in el:
+        if e[0] == 'L':
+            out.append(('L', [t(p) for p in e[1]], e[2], e[3]))
+        else:
+            c = t((e[1], e[2]))
+            out.append(('O', c[0], c[1], e[3] * sx, e[4] * sy))
+    return out
 
 
 def elements(ch, st):
@@ -30,18 +71,19 @@ def elements(ch, st):
     el += e
 
     for s in L['jung']:
+        vc = st.get('vcap', 'butt')
         if s[0] in ('stem', 'tick'):
             _, x, y0, y1 = s
-            el.append(pen.L((x, y0), (x, y1), cap='butt'))
+            el.append(pen.L((x, y0), (x, y1), cap=vc))
         elif s[0] == 'bar':
             _, x0, x1, y = s
-            el.append(pen.L((x0, y), (x1, y), cap='butt'))
+            el.append(pen.L((x0, y), (x1, y), cap=vc))
 
     if L['jong']:
         jong, jbox = L['jong']
         e, _ = skel.draw(jong, jbox, st, align=st.get('jong_align', (0.5, 0.5)))
         el += e
-    return el
+    return _wobble(ch, st, el)
 
 
 def glyph(ch, st):

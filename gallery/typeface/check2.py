@@ -105,6 +105,7 @@ def counters(ch, st):
 
 def run(chars, st):
     w = st['w']
+    floor = st.get('floor', FLOOR)
     bad_ov, bad_ct, bad_adv, cov = [], [], [], []
     allc = []
     for ch in chars:
@@ -113,7 +114,7 @@ def run(chars, st):
             bad_ov.append((ch, o))
         cs = counters(ch, st)
         allc += cs
-        if cs and min(cs) < w * FLOOR:
+        if cs and min(cs) < w * floor:
             bad_ct.append((ch, min(cs) / w))
         bd = glyph.bounds(ch, st)
         if bd and (bd[0] < -12 or bd[2] > glyph.ADVANCE + 12):
@@ -122,7 +123,7 @@ def run(chars, st):
     print('검사 %d자 · 획 굵기 %d (자폭의 %.4f)' % (len(chars), w, w / glyph.ADVANCE))
     print('  1 먹물 겹침        : %d  %s' % (len(bad_ov), [c for c, _ in bad_ov[:8]]))
     print('  2 속공간 < %.2fw    : %d (%.1f%%)  %s'
-          % (FLOOR, len(bad_ct), len(bad_ct) / max(len(chars), 1) * 100,
+          % (floor, len(bad_ct), len(bad_ct) / max(len(chars), 1) * 100,
              ['%s %.2fw' % t for t in sorted(bad_ct, key=lambda t: t[1])[:6]]))
     print('      속공간 중앙값   : %.2fw   (Pretendard 1.55w)'
           % (statistics.median(allc) / w))
@@ -133,7 +134,13 @@ def run(chars, st):
 if __name__ == '__main__':
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 11172
     w = int(sys.argv[2]) if len(sys.argv) > 2 else 58
-    st = dict(compose.STYLES['plain']); st['w'] = w; st['overshoot'] = 0.02
+    import faces as _fc
+    key = sys.argv[3] if len(sys.argv) > 3 else None
+    if key:
+        st = _fc.face(key)
+        if len(sys.argv) > 2: st['w'] = w
+    else:
+        st = dict(compose.STYLES['plain']); st['w'] = w; st['overshoot'] = 0.02
     if n >= 11172:
         chars = [chr(0xAC00 + i) for i in range(11172)]
     else:
