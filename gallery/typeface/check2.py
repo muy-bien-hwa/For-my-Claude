@@ -45,14 +45,21 @@ def _bez_poly(cmds, n=16):
 
 
 def parts(ch, st):
-    """(초성, 중성, 종성) 각각의 먹물 다각형. 겹침 검사용."""
-    import frame, skel
+    """(초성, 중성, 종성) 각각의 먹물 다각형. 겹침 검사용.
+
+    문맥(어떤 모음인지·받침인지)을 그대로 넘긴다. 그러지 않으면
+    검사기가 실제로 그려지는 글자가 아닌 다른 글자를 재게 된다.
+    """
+    import frame, skel, hangul
     L = frame.layout(ch, st)
     if not L:
         return []
+    _c, _v, _j = hangul.decompose(ch)
+    cx = dict(role='cho', vcls=hangul.vclass(_v), vowel=_v, has_jong=bool(_j))
+    cj = dict(role='jong', vcls=hangul.vclass(_v), vowel=_v, has_jong=True)
     out = []
     cho, cbox = L['cho']
-    out.append(('초성', skel.draw(cho, cbox, st)[0]))
+    out.append(('초성', skel.draw(cho, cbox, st, ctx=cx)[0]))
     jung = []
     for s in L['jung']:
         if s[0] in ('stem', 'tick'):
@@ -62,7 +69,7 @@ def parts(ch, st):
     out.append(('중성', jung))
     if L['jong']:
         jong, jbox = L['jong']
-        out.append(('종성', skel.draw(jong, jbox, st)[0]))
+        out.append(('종성', skel.draw(jong, jbox, st, ctx=cj)[0]))
     return out
 
 

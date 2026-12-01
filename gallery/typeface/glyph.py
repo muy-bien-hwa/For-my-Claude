@@ -8,7 +8,7 @@
 자음은 제 상자를 채워야 하므로 cap='square' (skel 기본값).
 """
 
-import math, frame, skel, pen
+import math, hangul, frame, skel, pen
 
 ADVANCE = 880.0          # 자폭 (좌표 단위). em 은 upm 에서 정한다.
 SPACE = 300.0            # 띄어쓰기
@@ -65,9 +65,14 @@ def elements(ch, st):
     L = frame.layout(ch, st)
     if not L:
         return []
+    # 문맥 — 같은 자모라도 어떤 모음을 만나는지, 받침인지에 따라 꼴이 달라진다
+    _c, _v, _j = hangul.decompose(ch)
+    cx_cho = dict(role='cho', vcls=hangul.vclass(_v), vowel=_v, has_jong=bool(_j))
+    cx_jong = dict(role='jong', vcls=hangul.vclass(_v), vowel=_v, has_jong=True)
+
     el = []
     cho, cbox = L['cho']
-    e, _ = skel.draw(cho, cbox, st, align=st.get('cho_align', (0.5, 0.5)))
+    e, _ = skel.draw(cho, cbox, st, align=st.get('cho_align', (0.5, 0.5)), ctx=cx_cho)
     el += e
 
     for s in L['jung']:
@@ -81,7 +86,7 @@ def elements(ch, st):
 
     if L['jong']:
         jong, jbox = L['jong']
-        e, _ = skel.draw(jong, jbox, st, align=st.get('jong_align', (0.5, 0.5)))
+        e, _ = skel.draw(jong, jbox, st, align=st.get('jong_align', (0.5, 0.5)), ctx=cx_jong)
         el += e
     return _wobble(ch, st, el)
 

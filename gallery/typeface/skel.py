@@ -28,6 +28,65 @@ _ASPECT = {
 LO, HI = 0.68, 1.90              # Pretendard 실측 범위
 
 
+# ── 문맥에 따른 꼴 바꿈 ────────────────────────────────────────────
+# 한글은 자모를 기계적으로 쌓은 것이 아니다. 같은 자모라도 어떤 모음을
+# 만나는지, 받침인지에 따라 **꼴 자체가** 달라진다.
+# 아래 값은 Pretendard·나눔고딕을 실측해 상자 비율로 정규화한 것이다.
+#
+# ㄱ 다리 기울기 (아래 끝이 왼쪽으로 들어온 정도 / 세로길이)
+#   초성 가로모임      0.85   (가 0.88 · 기 0.87 · 개 0.85)
+#   초성 가로모임+받침 0.80   (각 0.77 · 객 0.82)
+#   초성 세로모임 ㅗㅜ  0.40   (고 0.40 · 교 0.42 · 구 0.37 · 곡 0.37)
+#   초성 세로모임 ㅡ    0.12   (그 0.11) — 거의 수직
+#   초성 섞임모임      0.35   (궈 0.33 · 관 0.36)
+#   받침               0.07   (각 0.07 · 속 0.06 · 윽 0.06) — 거의 수직
+#   => 문맥에 따라 12 배 차이다. 상자 비율을 나눠 없앤 뒤에도 남는 차이이므로
+#      늘이고 줄인 결과가 아니라 **꼴을 바꾼 것**이다.
+#
+# ㅅ 다리 벌어짐 (두 발 거리 / 세로길이, 상자비율로 정규화)
+#   대부분            0.90   (사 0.82 · 소 1.00 · 수 0.91 · 산 0.84)
+#   섞임모임 초성      0.34   (솨 0.35 · 나눔고딕 0.31) — 확 좁아진다
+
+# 재 보고 **넣지 않기로** 한 규칙
+#   '이음줄기(ㄴㄷㄹㅌ의 아래 가로줄기)는 ㅓ·ㅕ 를 만나면 기둥에서 떼야 한다'
+#   — 1세대 공부 문서에 있던 규칙인데, Pretendard 와 나눔고딕 둘 다
+#   아래 가로줄기가 언제나 초성 상자 폭을 꽉 채운다 (길이비 1.00, 예외 없음).
+#   ㅓ·ㅕ 는 꼴이 아니라 **초성 상자 폭**(cho_r 0.520 vs 0.560) 으로 처리한다.
+#   이미 글자틀이 하고 있는 일이므로 꼴을 건드리지 않는다.
+
+GI_SLANT = {
+    ('cho', 'V', False): 0.85, ('cho', 'V', True): 0.80,
+    ('cho', 'H', False): 0.40, ('cho', 'H', True): 0.40,
+    ('cho', 'M', False): 0.35, ('cho', 'M', True): 0.35,
+    ('jong', None, None): 0.07,
+}
+GI_SLANT_EU = 0.12               # 세로모임 가운데 ㅡ 는 거의 수직
+
+
+def context(key, ctx, st):
+    """문맥을 성격 값으로 푼다. 자모를 그리는 함수는 문맥을 몰라도 된다."""
+    if not ctx:
+        return st
+    role = ctx.get('role', 'cho')
+    vcls = ctx.get('vcls')
+    hj = bool(ctx.get('has_jong'))
+    out = dict(st)
+    k = st.get('ctx_strength', 1.0)      # 성격마다 세기를 조절할 수 있다
+
+    if role == 'jong':
+        gs = GI_SLANT[('jong', None, None)]
+    elif vcls == 'H' and ctx.get('vowel') == 'ㅡ':
+        gs = GI_SLANT_EU
+    else:
+        gs = GI_SLANT.get((role, vcls, hj), 0.40)
+    out['gi_slant'] = gs * k * st.get('gi_slant_scale', 1.0)
+
+    base = st.get('siot_open', 0.90)
+    tgt = 0.34 if (role == 'cho' and vcls == 'M') else base
+    out['siot_open'] = base + (tgt - base) * k
+    return out
+
+
 def _in(box, w):
     """먹물 상자 → 중심선 상자. 양쪽에서 w/2 들어간다."""
     x0, y0, x1, y1 = box
@@ -62,7 +121,8 @@ def _u(box, w, skel, st=None):
 
 # ── 기본 자음 ──────────────────────────────────────────────────────
 def _giyeok(box, st):
-    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1, 0))], st)
+    s = st.get('gi_slant', 0.0)
+    return _u(box, st['w'], [pen.L((0, 1), (1, 1), (1 - s, 0))], st)
 
 
 def _nieun(box, st):
@@ -96,11 +156,10 @@ def _siot_legs(box, st, top=1.0):
     """비대칭 ㅅ 다리. 오른쪽 다리는 왼쪽 획에서 갈라져 나온다."""
     b = _in(box, st['w'])
     t = st.get('siot_branch', 0.26)
-    sp = st.get('siot_spread', 0.0)
+    op = st.get('siot_open', 0.90) + st.get('siot_spread', 0.0)
     ax, ay = .5, top
-    lx = 0.0 - sp
+    lx, rx = .5 - op / 2, .5 + op / 2
     bx, by = ax + (lx - ax) * t, ay + (0 - ay) * t
-    rx = 1.0 + sp
     return _pl(st, [pen.L((ax, ay), (lx, 0)), pen.L((bx, by), (rx, 0))], b)
 
 
@@ -156,7 +215,10 @@ def _hieut(box, st):
 
 def _kiyeok(box, st):
     b = _in(box, st['w'])
-    return _pl(st, [pen.L((0, 1), (1, 1), (1, 0)), pen.L((0, .47), (1, .47))], b)
+    s = st.get('gi_slant', 0.0)
+    # 가운데 가로줄기는 기울어진 다리가 그 높이에서 있는 자리까지만 간다
+    return _pl(st, [pen.L((0, 1), (1, 1), (1 - s, 0)),
+                    pen.L((0, .47), (1 - s * .53, .47))], b)
 
 
 def _tieut(box, st):
@@ -199,12 +261,13 @@ def aspect(key):
     return _ASPECT.get(key, 1.0)
 
 
-def draw(key, box, st, align=(0.5, 0.5)):
+def draw(key, box, st, align=(0.5, 0.5), ctx=None):
     """낱자 하나를 먹물 상자에 그린다.
 
     상자를 다 쓰지 않을 수 있다. 돌려주는 used 는 실제로 쓴 상자 —
     레이아웃이 이걸 보고 남은 공간을 회수한다.
     """
+    st = context(key, ctx, st)
     lo = st.get('aspect_lo', LO)
     hi = st.get('aspect_hi', HI)
     if key in PAIRS:
@@ -216,6 +279,7 @@ def draw(key, box, st, align=(0.5, 0.5)):
         hst = dict(st); hst['aspect_lo'] = min(lo, PAIR_LO)
         ea, ua = draw(a, (x0, y0, x0 + half, y1), hst, (1.0, 0.5))
         eb, ub = draw(b, (x1 - half, y0, x1, y1), hst, (0.0, 0.5))
+        # 문맥은 이미 풀렸으므로 반쪽에는 다시 적용하지 않는다
         used = (ua[0], min(ua[1], ub[1]), ub[2], max(ua[3], ub[3]))
         return ea + eb, used
     used = pen.fit(box, aspect(key), lo, hi, align[0], align[1])
