@@ -228,13 +228,25 @@ def _mixed(cho, jung, jong, form, st, w, hw):
     down = hform['tick'] < 0
     flat = hform['tick'] == 0
     vneed = hw + (0 if flat else tick * w * 0.85)
+    if down and not jong:
+        # 민글자의 ㅜ 는 짧은기둥이 길다. Pretendard '뭬' 는 가로줄기가 0.40 자폭,
+        # 기둥이 거기서 베이스라인까지 내려온다. 굵기로만 정하면 너무 짧아진다.
+        vneed = max(vneed, hw + 0.30 * A)
     lefts = [h for d, h in vform['bars'] if d < 0]
     nl = len(lefts)
     top = cho_top
 
+    # ㅝ·ㅞ 의 왼쪽 곁줄기는 ㅜ **가로줄기 아래**, 짧은기둥 옆에 온다.
+    # Pretendard·나눔고딕 '뭬' 를 래스터로 떠 보면 둘 다 그렇다.
+    #     ####################. .###   <- ㅜ 가로줄기
+    #               ###.         .###  <- ㅜ 짧은기둥
+    #               ###.  ###########  <- ㅔ 곁줄기 (가로줄기 아래)
+    # 그러므로 ㅜ 계열에서는 곁줄기에 따로 띠를 내주지 않는다.
+    # ㅡ 계열(ㅢ)과 ㅗ 계열(ㅘㅙㅚ)만 위쪽 빈 띠를 쓴다.
+    side_below = down and nl > 0
     items = [(need(cho, st) * w, 1.0), (gap * w, 0.22)]
     i_side = None
-    if nl:
+    if nl and not side_below:
         i_side = len(items)
         items.append((nl * hw + (nl - 1) * gap * w, 0.12))
         items.append((gap * w, 0.22))
@@ -243,7 +255,11 @@ def _mixed(cho, jung, jong, form, st, w, hw):
     if has:
         items.append((gap * w, 0.22))
         items.append((need(jong, st) * w, 0.85))
-    bb = bands(BOTy, top, items)
+    # ㅜ 계열 민글자에서는 짧은기둥이 **베이스라인에서 멈춘다.**
+    # Pretendard '뭬' 실측: 가로줄기 0.40 자폭 · 짧은기둥 0.40 ~ 0 · 곁줄기 0.24.
+    # 띠를 글자틀 바닥까지 내리면 ㅜ 가 통째로 가라앉아 곁줄기 자리까지 눌린다.
+    band_bot = 0.0 if (down and not has) else BOTy
+    bb = bands(band_bot, top, items)
     cb, vb = bb[0], bb[i_v]
     jb = bb[-1] if has else None
 
@@ -274,8 +290,16 @@ def _mixed(cho, jung, jong, form, st, w, hw):
         yy = sy0 + (TOPy - sy0) * h
         elems.append(('bar', stems[0] * A, RIGHT * A, yy) if d > 0
                      else ('bar', stems[0] * A, stems[1] * A, yy))
-    # 왼쪽 곁줄기는 제 띠 안에 고르게
-    if nl:
+    # 왼쪽 곁줄기
+    if nl and side_below:
+        # ㅜ 가로줄기에서 1.85w 아래 (Pretendard 실측: 0.40 -> 0.24 자폭,
+        # 제 획 굵기로 재면 가운데끼리 1.85배, 먹물 사이 0.85배)
+        base = bar_y - 1.85 * w
+        base = max(base, vb[0] + hw * 0.8)
+        for i in range(nl):
+            elems.append(('bar', vform['reach'] * A, stems[0] * A,
+                          base - i * (hw + gap * w * 0.8)))
+    elif nl:
         s0, s1 = bb[i_side]
         for i in range(nl):
             yy = s1 - hw / 2 - (s1 - s0 - hw) * (i / max(nl - 1, 1) if nl > 1 else 0)

@@ -153,6 +153,55 @@ def wprofile(st, w):
     return f
 
 
+def _seed(pts):
+    """획의 좌표에서 씨앗을 뽑는다. 같은 획은 언제나 같은 모양이 된다."""
+    h = 2166136261
+    for x, y in (pts[0], pts[-1], pts[len(pts) // 2]):
+        for v in (x, y):
+            h = ((h ^ (int(v * 13.7) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def _rand(h, k):
+    return (((h >> (k * 7)) & 2047) / 1023.5) - 1.0
+
+
+_FREQ = (0.9, 1.9, 3.1)
+_AMP = (1.0, 0.46, 0.22)
+
+
+def _ripple(h, t, off=0):
+    """0 을 중심으로 부드럽게 흔들리는 값. 낮은 주파수 셋을 겹친다."""
+    s = 0.0
+    for i, (f, a) in enumerate(zip(_FREQ, _AMP)):
+        ph = _rand(h, i * 3 + 1 + off) * math.pi
+        s += a * math.sin(2 * math.pi * f * t + ph)
+    return s / sum(_AMP)
+
+
+def wiggle(q, amp, h):
+    """획을 옆으로 꾸불꾸불 밀어낸다.
+
+    사람이 그은 선은 곧지 않다. 나눔붓의 'ㅡ' 는 길이의 0.036 만큼 휜다.
+    양 끝은 제자리에 묶어 둔다. 그러지 않으면 획과 획이 만나지 못한다.
+    """
+    if amp <= 0:
+        return q
+    n = len(q)
+    out = []
+    for i, p in enumerate(q):
+        t = i / (n - 1)
+        a = q[max(i - 1, 0)]
+        b = q[min(i + 1, n - 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / d, dx / d
+        hold = math.sin(math.pi * t) ** 0.55        # 양 끝은 묶는다
+        e = amp * _ripple(h, t) * hold
+        out.append((p[0] + nx * e, p[1] + ny * e))
+    return out
+
+
 def _resample(pts, n):
     """중심선을 길이 기준으로 고르게 다시 찍는다."""
     L = [0.0]
@@ -173,9 +222,20 @@ def _resample(pts, n):
     return out
 
 
-def vstroke(pts, wfn, n=56, cap='round'):
-    """굵기가 변하는 획 하나를 윤곽 다각형으로. 중심선 양옆으로 법선만큼 민다."""
+def vstroke(pts, wfn, n=56, cap='round', wig=0.0, wmod=0.0, ref=0.0):
+    """굵기가 변하는 획 하나를 윤곽 다각형으로. 중심선 양옆으로 법선만큼 민다.
+
+    wig  중심선을 옆으로 흔드는 양 (획 길이 대비)
+    wmod 굵기에 얹는 잔물결 (0 이면 매끈한 운필 곡선 그대로)
+    """
     q = _resample(pts, n)
+    h = _seed(pts)
+    L = sum(math.hypot(q[i+1][0]-q[i][0], q[i+1][1]-q[i][1]) for i in range(n-1))
+    if wig > 0:
+        q = wiggle(q, wig * L, h)
+    # 짧은 획은 변조가 덜하다. 붓이 누르고 들 틈이 없기 때문이다.
+    # 이걸 안 하면 받침의 짧은 획이 실처럼 가늘어져 글자가 안 읽힌다.
+    kk = min(1.0, L / max(ref, 1e-6)) if ref else 1.0
     left, right = [], []
     for i, p in enumerate(q):
         t = i / (n - 1)
@@ -184,11 +244,15 @@ def vstroke(pts, wfn, n=56, cap='round'):
         dx, dy = b[0] - a[0], b[1] - a[1]
         d = math.hypot(dx, dy) or 1.0
         nx, ny = -dy / d, dx / d
-        h = wfn(t) / 2.0
+        hh = wfn(t) / 2.0
+        if kk < 1.0:
+            hh = (wfn(0.5) * (1 - kk) + wfn(t) * kk) / 2.0
+        if wmod > 0:
+            hh *= 1.0 + wmod * _ripple(h, t, off=7)
         if cap == 'round' and (i == 0 or i == n - 1):
-            h *= 0.82                       # 끝을 살짝 오므려 둥글게 맺는다
-        left.append((p[0] + nx * h, p[1] + ny * h))
-        right.append((p[0] - nx * h, p[1] - ny * h))
+            hh *= 0.82                      # 끝을 살짝 오므려 둥글게 맺는다
+        left.append((p[0] + nx * hh, p[1] + ny * hh))
+        right.append((p[0] - nx * hh, p[1] - ny * hh))
     return left + right[::-1]
 
 
@@ -343,7 +407,9 @@ def ink(elems, st):
         for q, cap in var:
             # 세로로 늘였다 줄여 가로획만 얇게 (광학 보정) — 오프셋과 같은 원리
             qs = [(x, y * k) for x, y in q]
-            o = vstroke(qs, wf, cap=('round' if cap == 'round' else 'butt'))
+            o = vstroke(qs, wf, cap=('round' if cap == 'round' else 'butt'),
+                        wig=st.get('wiggle', 0.0), wmod=st.get('wiggle_w', 0.0),
+                        ref=st.get('mod_ref', 0.0))
             cs.append([(x, y / k) for x, y in o])
     polys = clean(union(cs), w) if cs else []
     return polys, bez
