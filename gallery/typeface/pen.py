@@ -179,6 +179,27 @@ def _ripple(h, t, off=0):
     return s / sum(_AMP)
 
 
+def jitter_nodes(pts, amp):
+    """뼈대의 꼭짓점을 흔든다.
+
+    획 가운데만 흔들면(wiggle) 양 끝이 묶여 있어 전체 윤곽은 여전히
+    반듯하다. ㅁ 이 아무리 떨려도 직사각형으로 보이는 까닭이다.
+    꼭짓점을 옮겨야 네모가 찌그러진다.
+
+    옮기는 양은 **그 자리의 좌표**에서 뽑는다. 그래서 두 획이 한 점에서
+    만나면 둘 다 같은 양만큼 움직여 여전히 붙어 있다.
+    """
+    if amp <= 0:
+        return pts
+    out = []
+    for x, y in pts:
+        h = 2166136261
+        for v in (round(x / 3.0), round(y / 3.0)):
+            h = ((h ^ (int(v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+        out.append((x + _rand(h, 0) * amp, y + _rand(h, 2) * amp))
+    return out
+
+
 def wiggle(q, amp, h):
     """획을 옆으로 꾸불꾸불 밀어낸다.
 
@@ -222,13 +243,38 @@ def _resample(pts, n):
     return out
 
 
-def vstroke(pts, wfn, n=56, cap='round', wig=0.0, wmod=0.0, ref=0.0):
+def overrun(pts, d):
+    """획 끝을 제 방향으로 늘이거나 줄인다.
+
+    손으로 쓰면 어떤 모서리는 획이 지나쳐 엇갈리고 어떤 모서리는 모자라
+    벌어진다. ㅁ 도 ㅂ 도 ㅇ 도 꼭 닫혀 있지 않다. 그 글자로 읽히면 된다.
+    늘 지나치기만 하면 그것대로 또 고른 모양이 된다.
+
+    늘이고 줄이는 양은 **그 끝점의 좌표**에서 뽑는다. 한 점에서 만나는
+    두 획은 따로 움직이므로 모서리가 엇갈리거나 벌어진다.
+    """
+    if d <= 0 or len(pts) < 2:
+        return pts
+    def ext(a, b, k):
+        h = 2166136261
+        for v in (round(a[0] / 2.0), round(a[1] / 2.0), k):
+            h = ((h ^ (int(v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+        # -0.55 ~ +1.0 : 대개 지나치고 가끔 모자란다
+        f = 0.225 + 0.775 * _rand(h, 1)
+        dx, dy = a[0] - b[0], a[1] - b[1]
+        L = math.hypot(dx, dy) or 1.0
+        s = min(d * f, L * 0.42)
+        return (a[0] + dx / L * s, a[1] + dy / L * s)
+    return [ext(pts[0], pts[1], 1)] + list(pts[1:-1]) + [ext(pts[-1], pts[-2], 2)]
+
+
+def vstroke(pts, wfn, n=56, cap='round', wig=0.0, wmod=0.0, ref=0.0, over=0.0):
     """굵기가 변하는 획 하나를 윤곽 다각형으로. 중심선 양옆으로 법선만큼 민다.
 
     wig  중심선을 옆으로 흔드는 양 (획 길이 대비)
     wmod 굵기에 얹는 잔물결 (0 이면 매끈한 운필 곡선 그대로)
     """
-    q = _resample(pts, n)
+    q = _resample(overrun(pts, over), n)
     h = _seed(pts)
     L = sum(math.hypot(q[i+1][0]-q[i][0], q[i+1][1]-q[i][1]) for i in range(n-1))
     if wig > 0:
@@ -366,9 +412,11 @@ def ink(elems, st):
     k = 1.0 / st.get('hw', 1.0)
     deg = st.get('tilt', 0.0)
     lines, bez, var = [], [], []
+    jit = st.get('node_jitter', 0.0) * w
     for e in elems:
         if e[0] == 'L':
-            q = tilt_stroke(e[1], deg) if (deg and not e[2]) else e[1]
+            q = jitter_nodes(e[1], jit) if jit else e[1]
+            q = tilt_stroke(q, deg) if (deg and not e[2]) else q
             if st.get('mod') and not e[2] and len(q) >= 2:
                 var.append((q, e[3]))        # 굵기가 변하는 획
             else:
@@ -387,9 +435,21 @@ def ink(elems, st):
             rx, ry = rx + o, ry + o
             st0 = math.radians(st.get('ring_start', 118.0))
             sw = math.radians(st.get('ring_sweep', 372.0))
-            n = 44
-            ring_pts = [(cx + rx * math.cos(st0 + sw * i / (n - 1)),
-                         cy + ry * math.sin(st0 + sw * i / (n - 1))) for i in range(n)]
+            # 손으로 그린 고리는 타원이 아니다. 반지름이 돌아가며 들쭉날쭉하고
+            # 긴 축이 조금 기울어 있다. 완벽한 타원은 바로 기계로 읽힌다.
+            rw = st.get('ring_wobble', 0.0)
+            rt = math.radians(st.get('ring_tilt', 0.0))
+            hh = _seed([(cx, cy), (rx, ry), (cx + rx, cy)])
+            # 고리도 꼭 닫히지 않는다. 어떤 ㅇ 은 지나쳐 겹치고 어떤 ㅇ 은 벌어진다.
+            sw = sw * (1.0 + st.get('ring_gap', 0.0) * _rand(hh, 5))
+            ct, stn = math.cos(rt), math.sin(rt)
+            n = 56
+            ring_pts = []
+            for i in range(n):
+                a = st0 + sw * i / (n - 1)
+                k2 = 1.0 + rw * _ripple(hh, i / (n - 1) * 0.9, off=3)
+                ex, ey = rx * k2 * math.cos(a), ry * k2 * math.sin(a)
+                ring_pts.append((cx + ex * ct - ey * stn, cy + ex * stn + ey * ct))
             var.append((ring_pts, 'round'))
         else:
             _, cx, cy, rx, ry = e
@@ -409,7 +469,8 @@ def ink(elems, st):
             qs = [(x, y * k) for x, y in q]
             o = vstroke(qs, wf, cap=('round' if cap == 'round' else 'butt'),
                         wig=st.get('wiggle', 0.0), wmod=st.get('wiggle_w', 0.0),
-                        ref=st.get('mod_ref', 0.0))
+                        ref=st.get('mod_ref', 0.0),
+                        over=st.get('overrun', 0.0) * w)
             cs.append([(x, y / k) for x, y in o])
     polys = clean(union(cs), w) if cs else []
     return polys, bez
