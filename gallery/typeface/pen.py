@@ -153,9 +153,13 @@ def wprofile(st, w):
     return f
 
 
-def _seed(pts):
-    """획의 좌표에서 씨앗을 뽑는다. 같은 획은 언제나 같은 모양이 된다."""
-    h = 2166136261
+def _seed(pts, salt=0):
+    """획의 좌표에서 씨앗을 뽑는다.
+
+    salt 는 **변이 번호**다. 같은 글자라도 salt 가 다르면 다르게 그려진다.
+    0 이면 지금까지와 똑같다.
+    """
+    h = 2166136261 ^ (int(salt) * 2654435761 & 0xFFFFFFFF)
     for x, y in (pts[0], pts[-1], pts[len(pts) // 2]):
         for v in (x, y):
             h = ((h ^ (int(v * 13.7) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
@@ -179,7 +183,7 @@ def _ripple(h, t, off=0):
     return s / sum(_AMP)
 
 
-def jitter_nodes(pts, amp):
+def jitter_nodes(pts, amp, salt=0):
     """뼈대의 꼭짓점을 흔든다.
 
     획 가운데만 흔들면(wiggle) 양 끝이 묶여 있어 전체 윤곽은 여전히
@@ -193,7 +197,7 @@ def jitter_nodes(pts, amp):
         return pts
     out = []
     for x, y in pts:
-        h = 2166136261
+        h = 2166136261 ^ (int(salt) * 40503 & 0xFFFFFFFF)
         for v in (round(x / 3.0), round(y / 3.0)):
             h = ((h ^ (int(v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
         out.append((x + _rand(h, 0) * amp, y + _rand(h, 2) * amp))
@@ -223,6 +227,32 @@ def wiggle(q, amp, h):
     return out
 
 
+def bow(q, amt, h):
+    """획을 한쪽으로 활처럼 휜다.
+
+    wiggle 은 파동이라 휘는 방향이 들쭉날쭉해 직선 구간이 결국 직선으로
+    남는다. 손으로 그은 선은 대개 **한 방향으로** 휜다.
+    휘는 쪽은 씨앗이 정하므로 획마다 다르고 늘 같다.
+    """
+    if amt <= 0:
+        return q
+    n = len(q)
+    sgn = 1.0 if (h >> 17) & 1 else -1.0
+    k = sgn * (0.55 + 0.45 * abs(_rand(h, 6)))
+    L = sum(math.hypot(q[i+1][0] - q[i][0], q[i+1][1] - q[i][1]) for i in range(n - 1))
+    out = []
+    for i, p in enumerate(q):
+        t = i / (n - 1)
+        a = q[max(i - 1, 0)]
+        b = q[min(i + 1, n - 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / d, dx / d
+        e = amt * L * k * math.sin(math.pi * t)
+        out.append((p[0] + nx * e, p[1] + ny * e))
+    return out
+
+
 def _resample(pts, n):
     """중심선을 길이 기준으로 고르게 다시 찍는다."""
     L = [0.0]
@@ -243,7 +273,7 @@ def _resample(pts, n):
     return out
 
 
-def overrun(pts, d):
+def overrun(pts, d, salt=0):
     """획 끝을 제 방향으로 늘이거나 줄인다.
 
     손으로 쓰면 어떤 모서리는 획이 지나쳐 엇갈리고 어떤 모서리는 모자라
@@ -256,7 +286,7 @@ def overrun(pts, d):
     if d <= 0 or len(pts) < 2:
         return pts
     def ext(a, b, k):
-        h = 2166136261
+        h = 2166136261 ^ (int(salt) * 97613 & 0xFFFFFFFF)
         for v in (round(a[0] / 2.0), round(a[1] / 2.0), k):
             h = ((h ^ (int(v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
         # -0.55 ~ +1.0 : 대개 지나치고 가끔 모자란다
@@ -268,14 +298,17 @@ def overrun(pts, d):
     return [ext(pts[0], pts[1], 1)] + list(pts[1:-1]) + [ext(pts[-1], pts[-2], 2)]
 
 
-def vstroke(pts, wfn, n=56, cap='round', wig=0.0, wmod=0.0, ref=0.0, over=0.0):
+def vstroke(pts, wfn, n=56, cap='round', wig=0.0, wmod=0.0, ref=0.0,
+            over=0.0, bend=0.0, salt=0):
     """굵기가 변하는 획 하나를 윤곽 다각형으로. 중심선 양옆으로 법선만큼 민다.
 
     wig  중심선을 옆으로 흔드는 양 (획 길이 대비)
     wmod 굵기에 얹는 잔물결 (0 이면 매끈한 운필 곡선 그대로)
     """
-    q = _resample(overrun(pts, over), n)
-    h = _seed(pts)
+    q = _resample(overrun(pts, over, salt), n)
+    h = _seed(pts, salt)
+    if bend > 0:
+        q = bow(q, bend, h)
     L = sum(math.hypot(q[i+1][0]-q[i][0], q[i+1][1]-q[i][1]) for i in range(n-1))
     if wig > 0:
         q = wiggle(q, wig * L, h)
@@ -412,10 +445,11 @@ def ink(elems, st):
     k = 1.0 / st.get('hw', 1.0)
     deg = st.get('tilt', 0.0)
     lines, bez, var = [], [], []
+    salt = int(st.get('salt', 0))
     jit = st.get('node_jitter', 0.0) * w
     for e in elems:
         if e[0] == 'L':
-            q = jitter_nodes(e[1], jit) if jit else e[1]
+            q = jitter_nodes(e[1], jit, salt) if jit else e[1]
             q = tilt_stroke(q, deg) if (deg and not e[2]) else q
             if st.get('mod') and not e[2] and len(q) >= 2:
                 var.append((q, e[3]))        # 굵기가 변하는 획
@@ -439,9 +473,14 @@ def ink(elems, st):
             # 긴 축이 조금 기울어 있다. 완벽한 타원은 바로 기계로 읽힌다.
             rw = st.get('ring_wobble', 0.0)
             rt = math.radians(st.get('ring_tilt', 0.0))
-            hh = _seed([(cx, cy), (rx, ry), (cx + rx, cy)])
-            # 고리도 꼭 닫히지 않는다. 어떤 ㅇ 은 지나쳐 겹치고 어떤 ㅇ 은 벌어진다.
-            sw = sw * (1.0 + st.get('ring_gap', 0.0) * _rand(hh, 5))
+            hh = _seed([(cx, cy), (rx, ry), (cx + rx, cy)], salt)
+            # 고리의 맺음은 셋 중 하나다. 손으로 그린 ㅇ 은 늘 같은 방식으로
+            # 닫히지 않는다 — 지나쳐 겹치거나, 딱 맞거나, 벌어진 채로 남는다.
+            r3 = (hh >> 11) % 10
+            lo_, hi_ = st.get('ring_over', (385.0, 402.0)) if r3 < 4 else \
+                       st.get('ring_fit', (357.0, 365.0)) if r3 < 7 else \
+                       st.get('ring_open', (318.0, 346.0))
+            sw = math.radians(lo_ + (hi_ - lo_) * (abs(_rand(hh, 5))))
             ct, stn = math.cos(rt), math.sin(rt)
             n = 56
             ring_pts = []
@@ -470,7 +509,8 @@ def ink(elems, st):
             o = vstroke(qs, wf, cap=('round' if cap == 'round' else 'butt'),
                         wig=st.get('wiggle', 0.0), wmod=st.get('wiggle_w', 0.0),
                         ref=st.get('mod_ref', 0.0),
-                        over=st.get('overrun', 0.0) * w)
+                        over=st.get('overrun', 0.0) * w,
+                        bend=st.get('bow', 0.0), salt=salt)
             cs.append([(x, y / k) for x, y in o])
     polys = clean(union(cs), w) if cs else []
     return polys, bez

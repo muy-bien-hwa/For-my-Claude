@@ -34,7 +34,7 @@ def _wobble(ch, st, el):
     gscale = st.get('gscale', 1.0)    # 글자를 자폭 안에서 줄인다 = 여백
     if not j and not slant and gscale == 1.0:
         return el
-    h = (ord(ch) * 2654435761) & 0xFFFFFFFF
+    h = ((ord(ch) * 2654435761) ^ (int(st.get('salt', 0)) * 374761393)) & 0xFFFFFFFF
     def r(k):
         return (((h >> (k * 5)) & 1023) / 511.5) - 1.0
     A = st.get('advance', ADVANCE)
@@ -60,8 +60,14 @@ def _wobble(ch, st, el):
     return out
 
 
-def elements(ch, st):
-    """음절 하나의 뼈대 요소 목록."""
+def elements(ch, st, variant=None):
+    """음절 하나의 뼈대 요소 목록.
+
+    variant 를 주면 **같은 글자의 다른 벌**을 그린다. 글 안에서 '가' 가
+    세 번 나오면 세 번 다 다르게 쓰이도록 하기 위한 것이다.
+    """
+    if variant is not None:
+        st = dict(st); st['salt'] = variant
     L = frame.layout(ch, st)
     if not L:
         return []
@@ -91,13 +97,39 @@ def elements(ch, st):
     return _wobble(ch, st, el)
 
 
-def glyph(ch, st):
+def glyph(ch, st, variant=None):
+    if variant is not None:
+        st = dict(st); st['salt'] = variant
     return pen.ink(elements(ch, st), st)
 
 
-def path(ch, st):
-    return pen.to_svg_path(*glyph(ch, st))
+def path(ch, st, variant=None):
+    return pen.to_svg_path(*glyph(ch, st, variant))
 
 
-def bounds(ch, st):
-    return pen.bounds(*glyph(ch, st))
+def bounds(ch, st, variant=None):
+    return pen.bounds(*glyph(ch, st, variant))
+
+
+def variants(st):
+    """이 성격이 가진 벌 수. 1 이면 같은 글자는 늘 같은 모양이다."""
+    return max(1, int(st.get('n_variants', 1)))
+
+
+def run(text, st):
+    """글 한 줄을 (글자, 벌, 자폭) 로 풀어 준다.
+
+    같은 글자가 다시 나오면 다음 벌을 쓴다. 글 안에서 '가' 가 반복돼도
+    같은 모양이 되풀이되지 않는다.
+    """
+    n = variants(st)
+    seen = {}
+    out = []
+    for ch in text:
+        if ch == ' ':
+            out.append((ch, None, st.get('space', SPACE)))
+            continue
+        v = seen.get(ch, 0)
+        seen[ch] = v + 1
+        out.append((ch, v % n, st.get('advance', ADVANCE)))
+    return out
