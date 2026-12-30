@@ -9,7 +9,7 @@
 <p>네이버 영화 리뷰 말뭉치(NSMC)는 140자 이내의 영화 리뷰 20만 개(학습 15만, 평가 5만)에 긍정(평점 9~10)·부정(평점 1~4) 레이블을 붙인 데이터다. 긍정과 부정이 거의 반반이라 정확도로 평가한다. 이번 주에 배운 것으로 분류기 두 개를 만들어 비교한다. 하나는 단어·글자 조각의 빈도만 보는 TF-IDF + 로지스틱 회귀이고, 하나는 음절 단위 양방향 LSTM이다.</p>
 <div class="flow"><div>데이터<br>정규화</div><div>기준선<br>TF-IDF + 로지스틱</div><div class="hl">BiLSTM<br>음절 임베딩</div><div>평가 세트<br>한 번만</div><div>오류 분석</div><div>보고서</div></div>
 <p><a class="colab" data-nb="w6_nsmc.ipynb">Colab에서 노트북 열기</a></p>
-<div class="box note" data-title="이 페이지의 수치"><p>이 페이지의 수치는 노트북을 처음부터 끝까지 실행한 결과다. 검증 환경에는 GPU가 없어 CPU로 실행했다(전체 {{CPU_TIME}}). GPU에서는 연산 순서의 차이로 LSTM의 정확도가 0.1~0.3%p 안팎으로 다를 수 있다.</p></div>
+<div class="box note" data-title="이 페이지의 수치"><p>이 페이지의 수치는 노트북을 처음부터 끝까지 실행한 결과다. 검증 환경에는 GPU가 없어 CPU로 실행했다(전체 약 14분). GPU에서는 연산 순서의 차이로 LSTM의 정확도가 0.1~0.3%p 안팎으로 다를 수 있다.</p></div>
 <h3>완료 기준</h3>
 <ul class="checklist" data-id="w6-project">
   <li>학습 세트에서 검증 세트를 떼어 내고, 평가 세트는 마지막에 한 번만 썼다.</li>
@@ -22,7 +22,12 @@
 </ul>
 
 <h2 data-min="20" data-kind="project">1단계: 데이터</h2>
-{{STEP1}}
+<p>노트북이 학습 파일과 평가 파일을 내려받아 38일차의 <code>normalize</code>를 적용하고, 정규화한 뒤 빈 문자열이 된 리뷰를 뺀다. 학습 세트에서 무작위로 1만 개를 떼어 검증 세트로 쓴다.</p>
+<pre class="out"><code class="language-plaintext">학습 139,932개  긍정 비율 0.499
+검증  10,000개  긍정 비율 0.501
+평가  49,974개  긍정 비율 0.503
+리뷰 길이(글자) 중앙값 26.0  90% 분위 74.0  최대 140</code></pre>
+<p>절반이 26자 이하인 짧은 글이다. 띄어쓰기와 맞춤법이 자유로워 38일차에 본 것처럼 단어 단위의 미등록 문제가 크다. 전처리는 모든 모델이 똑같이 쓴다. 비교하려는 것은 모델이지 전처리가 아니기 때문이다.</p>
 
 <h2 data-min="30" data-kind="project">2단계: 기준선 — TF-IDF와 로지스틱 회귀</h2>
 <p>신경망을 학습하기 전에 간단하고 강한 기준선을 세운다. 리뷰를 n-gram(연속된 토큰 $n$개)의 출현 빈도 벡터로 바꾸고 로지스틱 회귀(10일차)로 분류한다. 단어의 순서는 n-gram 안에서만 반영되므로 "단어 주머니"(bag of words) 계열의 방법이다.</p>
@@ -33,7 +38,17 @@
   <li><b>단어 1~2-gram.</b> 띄어쓰기 단위의 단어와 연속된 두 단어. 38일차에 본 것처럼 한국어 어절은 형태가 다양해 같은 말이 여러 특징으로 흩어진다.</li>
   <li><b>글자 1~4-gram.</b> 단어 경계 안의 연속된 글자 1~4개(<code>analyzer="char_wb"</code>). "재미없", "없다"처럼 활용형이 공유하는 조각을 잡으므로 서브워드와 같은 효과를 낸다.</li>
 </ul>
-{{STEP2}}
+<table>
+  <thead><tr><th>특징</th><th>특징의 수</th><th>검증 정확도</th><th>학습 시간 (CPU)</th></tr></thead>
+  <tbody>
+    <tr><td>단어 1~2-gram</td><td>112,962</td><td>81.9%</td><td>10초</td></tr>
+    <tr><td><b>글자 1~4-gram</b></td><td>299,357</td><td><b>86.9%</b></td><td>22초</td></tr>
+  </tbody>
+</table>
+<p>같은 분류기에서 특징의 단위만 바꿨는데 5%p가 오른다. "재미없다", "재미없네요", "재미없음.."이 단어 단위에서는 서로 다른 특징이지만, 글자 단위에서는 "재미없"이라는 특징을 공유한다. 한국어에서 토큰의 단위가 모델만큼 중요하다는 38일차의 내용이 정확도로 나타난 것이다.</p>
+<p>로지스틱 회귀는 n-gram마다 가중치 하나를 배우므로 판단 근거를 그대로 읽을 수 있다. 단어 모델에서 가중치가 가장 큰 쪽과 작은 쪽은 다음과 같다.</p>
+<pre class="out"><code class="language-plaintext">부정 쪽: ['최악의', '아깝다', '쓰레기', '최악', '차라리', '재미없다', '졸작', '지루하다', '쓰레기영화', '별로', '최악이다', '지루하고', '1점도', '지루함', '노잼']
+긍정 쪽: ['최고의', '여운이', '최고다', '최고', '명작', '수작', '좋고', '재미있어요', '재미있게', '재밌음', '좋다', '좋았어요', '명작이다', '아름다운', '좋아요']</code></pre>
 
 <h2 data-min="40" data-kind="project">3단계: 음절 단위 양방향 LSTM</h2>
 <p>리뷰를 음절의 열로 바꿔(학습 세트에 5번 이상 나온 음절, 나머지는 &lt;unk&gt;, 최대 140자) 다음 모델에 넣는다.</p>
@@ -45,23 +60,100 @@
     h_mean = (h * mask).sum(1) / mask.sum(1)               # 패딩을 뺀 평균 풀링
     return self.fc(self.drop(torch.cat([h_max, h_mean], dim=1))).squeeze(1)</code></pre>
 <p>학습 설정: AdamW(가중치 감쇠 0.01), 원사이클 학습률(최대 0.002), 배치 128, 4에폭, 기울기 클리핑 1. 길이가 비슷한 리뷰끼리 배치로 묶고 배치의 순서를 섞는다(38일차). 에폭마다 검증 정확도를 재고 가장 좋은 에폭의 가중치를 저장한다(30일차의 체크포인트).</p>
-{{STEP3}}
+<table>
+  <thead><tr><th>에폭</th><th>학습 손실</th><th>검증 정확도</th></tr></thead>
+  <tbody><tr><td>1</td><td>0.465</td><td>82.3%</td></tr><tr><td>2</td><td>0.345</td><td>85.1%</td></tr><tr><td>3</td><td>0.307</td><td>86.2%</td></tr><tr><td>4</td><td>0.286</td><td>86.4%</td></tr></tbody>
+</table>
+<p>어휘는 음절 1,740개, 파라미터는 88만 개다. 검증 정확도가 마지막 에폭까지 올라 4에폭의 가중치를 쓴다. CPU로 약 13분이 걸렸다. 에폭마다 오르는 폭이 2.8, 1.1, 0.2%p로 줄어 거의 수렴했다.</p>
 
 <h2 data-min="20" data-kind="project">4단계: 평가 세트에서 비교</h2>
 <p>검증 정확도로 고른 모델들을 평가 세트 5만 개에서 한 번씩 잰다. TF-IDF(글자)와 LSTM의 긍정 확률을 평균한 앙상블(26일차)도 함께 잰다.</p>
-{{STEP4}}
+<table>
+  <thead><tr><th>모델</th><th>검증 정확도</th><th>평가 정확도</th></tr></thead>
+  <tbody>
+    <tr><td>TF-IDF 단어 1~2-gram</td><td>81.9%</td><td>81.6%</td></tr>
+    <tr><td>TF-IDF 글자 1~4-gram</td><td>86.9%</td><td>87.0%</td></tr>
+    <tr><td>음절 BiLSTM</td><td>86.4%</td><td>86.6%</td></tr>
+    <tr><td><b>앙상블 (글자 TF-IDF + BiLSTM)</b></td><td>-</td><td><b>87.6%</b></td></tr>
+  </tbody>
+</table>
+<p>22초 만에 학습한 TF-IDF가 13분 학습한 LSTM을 0.4%p 앞선다. 차이가 우연인지는 두 모델의 답이 갈린 리뷰로 따진다. LSTM만 맞힌 것이 2,056개, TF-IDF만 맞힌 것이 2,259개다. 실력이 같다면 갈린 4,315개가 반반이어야 하고 표준편차는 $\sqrt{4315}/2 \approx 33$개다. 실제 차이는 반에서 약 102개 벗어나 표준편차의 3배이므로 우연으로 보기 어렵다. 이 설정에서는 TF-IDF가 실제로 조금 낫다.</p>
+<p>짧은 리뷰의 감성은 "최고", "아깝다" 같은 표현 하나로 정해지는 경우가 많고, 글자 n-gram은 그런 표현을 바로 특징으로 쓴다. LSTM은 음절 하나하나에서 시작해 그 조합을 스스로 배워야 한다. 순서를 읽는 능력이 필요한 리뷰가 적으면 그 능력은 드러나지 않는다. 그렇다고 LSTM이 쓸모없는 것은 아니다. 두 모델은 다른 리뷰에서 틀리므로 확률을 평균하면 어느 쪽보다 높은 87.6%가 된다.</p>
+<div class="box key" data-title="기준선의 가치"><p>TF-IDF 결과가 없었다면 "LSTM으로 86.6%를 얻었다"에서 끝났을 것이다. 간단한 기준선은 복잡한 모델이 그 비용만큼 값을 하는지 알려 준다. 새 문제를 받으면 가장 먼저 기준선을 만든다.</p></div>
 
 <h2 data-min="30" data-kind="project">5단계: 오류 분석</h2>
-{{STEP5}}
+<p>먼저 리뷰의 길이로 나눠 본다. 구간별 리뷰 수는 1~10자 5,985개, 11~20자 13,225개, 21~40자 17,553개, 41~80자 8,843개, 81~140자 4,368개다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 290" width="640" role="img" aria-label="리뷰 길이별 정확도">
+  <g font-size="12">
+  <line x1="62" y1="244.0" x2="624" y2="244.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="248.0" text-anchor="end" class="s-txm" font-size="11">76%</text>
+  <line x1="62" y1="186.5" x2="624" y2="186.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="190.5" text-anchor="end" class="s-txm" font-size="11">80%</text>
+  <line x1="62" y1="129.0" x2="624" y2="129.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="133.0" text-anchor="end" class="s-txm" font-size="11">84%</text>
+  <line x1="62" y1="71.5" x2="624" y2="71.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="75.5" text-anchor="end" class="s-txm" font-size="11">88%</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">92%</text>
+  <line x1="98.7" y1="14" x2="98.7" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="98.7" y="260" text-anchor="middle" class="s-txm" font-size="11">1~10</text>
+  <line x1="220.8" y1="14" x2="220.8" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="220.8" y="260" text-anchor="middle" class="s-txm" font-size="11">11~20</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="260" text-anchor="middle" class="s-txm" font-size="11">21~40</text>
+  <line x1="465.2" y1="14" x2="465.2" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="465.2" y="260" text-anchor="middle" class="s-txm" font-size="11">41~80</text>
+  <line x1="587.3" y1="14" x2="587.3" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="587.3" y="260" text-anchor="middle" class="s-txm" font-size="11">81~140</text>
+  <rect x="62" y="14" width="562" height="230" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="98.7,81.1 220.8,95.4 343.0,87.9 465.2,46.4 587.3,42.8" class="s-org" stroke-width="2" fill="none"/>
+  <g class="s-orgf"><circle cx="98.7" cy="81.1" r="2.6"/><circle cx="220.8" cy="95.4" r="2.6"/><circle cx="343.0" cy="87.9" r="2.6"/><circle cx="465.2" cy="46.4" r="2.6"/><circle cx="587.3" cy="42.8" r="2.6"/></g>
+  <polyline points="98.7,83.5 220.8,95.2 343.0,99.2 465.2,62.2 587.3,52.4" class="s-grn" stroke-width="2" fill="none"/>
+  <g class="s-grnf"><circle cx="98.7" cy="83.5" r="2.6"/><circle cx="220.8" cy="95.2" r="2.6"/><circle cx="343.0" cy="99.2" r="2.6"/><circle cx="465.2" cy="62.2" r="2.6"/><circle cx="587.3" cy="52.4" r="2.6"/></g>
+  <polyline points="98.7,97.4 220.8,110.7 343.0,103.0 465.2,55.2 587.3,51.7" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="98.7" cy="97.4" r="2.6"/><circle cx="220.8" cy="110.7" r="2.6"/><circle cx="343.0" cy="103.0" r="2.6"/><circle cx="465.2" cy="55.2" r="2.6"/><circle cx="587.3" cy="51.7" r="2.6"/></g>
+  <polyline points="98.7,231.4 220.8,189.5 343.0,159.9 465.2,119.6 587.3,94.5" class="s-red" stroke-width="2" fill="none"/>
+  <g class="s-redf"><circle cx="98.7" cy="231.4" r="2.6"/><circle cx="220.8" cy="189.5" r="2.6"/><circle cx="343.0" cy="159.9" r="2.6"/><circle cx="465.2" cy="119.6" r="2.6"/><circle cx="587.3" cy="94.5" r="2.6"/></g>
+  <rect x="497.9" y="162" width="112.1" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="503.9" y1="174" x2="527.9" y2="174" class="s-org" stroke-width="2"/>
+  <text x="533.9" y="178" class="s-tx" font-size="11">앙상블</text>
+  <line x1="503.9" y1="192" x2="527.9" y2="192" class="s-grn" stroke-width="2"/>
+  <text x="533.9" y="196" class="s-tx" font-size="11">TF-IDF 글자</text>
+  <line x1="503.9" y1="210" x2="527.9" y2="210" class="s-ac" stroke-width="2"/>
+  <text x="533.9" y="214" class="s-tx" font-size="11">BiLSTM</text>
+  <line x1="503.9" y1="228" x2="527.9" y2="228" class="s-red" stroke-width="2"/>
+  <text x="533.9" y="232" class="s-tx" font-size="11">TF-IDF 단어</text>
+  <text x="343.0" y="282" text-anchor="middle" class="s-txm">리뷰 길이 (글자)</text>
+  <text x="14" y="129.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 129.0)">평가 정확도</text>
+  </g>
+</svg>
+<figcaption>리뷰 길이별 평가 정확도(세로축은 76%부터). 40자를 넘으면 LSTM이 TF-IDF를 근소하게 앞서고, 짧은 리뷰에서는 TF-IDF가 앞선다.</figcaption>
+</figure>
+<p>단어 TF-IDF는 짧은 리뷰에서 특히 약하다(10자 이하 76.9%). 단어가 한두 개뿐인데 그것이 미등록이면 근거가 하나도 없기 때문이다. 글자 TF-IDF와 LSTM의 차이는 짧은 리뷰에서 1%p 안팎이고 40자를 넘으면 뒤집힌다. 문장이 길어질수록 순서와 문맥이 중요해진다는 예상과 맞는 방향이지만, 차이는 0.5%p 이하로 작다.</p>
+<p>두 모델이 모두 틀린 리뷰는 4,431개(8.9%)다. 틀린 리뷰를 무작위로 뽑아 읽으면 유형이 보인다. 괄호는 정답과 두 모델의 긍정 확률이다.</p>
+<ul>
+<li>"예술영화 장르의 걸작! 롱테이크로 찍으면 무조건 예술이다." (부정, LSTM 0.96, TF-IDF 0.84)<br><span class="muted">반어. 단어만 보면 완전한 칭찬이다. 글쓴이의 의도는 문장 밖의 지식이 있어야 안다.</span></li>
+<li>"전편보다 잼있다 전편보고 실망해서 인서전트 안보는건 손해다" (긍정, LSTM 0.16, TF-IDF 0.26)<br><span class="muted">비교와 이중 부정. "실망", "안보는", "손해"가 모두 부정 신호로 읽혔다.</span></li>
+<li>"와 액션죽이네.." (긍정, LSTM 0.49, TF-IDF 0.44)<br><span class="muted">속어. "죽이네"가 칭찬이라는 것을 두 모델 모두 확신하지 못했다.</span></li>
+<li>"시작만 좋았던 영화" (부정, LSTM 0.20, TF-IDF 0.95)<br><span class="muted">한정. LSTM만 맞혔다. "만"과 "좋았던"의 결합을 읽은 것으로 보인다. TF-IDF는 "좋았"에 끌렸다.</span></li>
+<li>"일본은 만화와 애니메이션의 연출이 너무 좋다. 오히려 이런건 다른 나라의 연출력이 더 나았을지도 모른다." (부정, LSTM 0.98, TF-IDF 0.43)<br><span class="muted">대상이 다른 칭찬. 좋다는 대상이 이 영화가 아니다.</span></li>
+<li>"당시에 놀라움을 줬던 만화." (긍정, LSTM 0.48, TF-IDF 0.46)<br><span class="muted">중립에 가까운 글. 두 모델의 확률이 0.5 근처인 것이 오히려 합리적이다.</span></li>
+</ul>
+<p>공통점은 단어의 감성과 문장의 감성이 다르다는 것이다. 이 간격을 메우려면 문장 전체의 뜻과 세상에 대한 지식이 필요하고, 그것이 대규모 텍스트로 미리 학습한 모델(46일차)이 앞서는 지점이다.</p>
 
 <h2 data-min="10" data-kind="project">6단계: 직접 써 본 리뷰</h2>
 <p>조금씩 바꾼 문장 쌍으로 두 모델이 무엇에 반응하는지 시험한다.</p>
-{{STEP6}}
+<table>
+  <thead><tr><th>문장</th><th>LSTM</th><th>TF-IDF 글자</th></tr></thead>
+  <tbody><tr><td>배우들 연기가 정말 좋았다</td><td>0.96</td><td>0.95</td></tr><tr><td>배우들 연기가 정말 좋았다고 하기엔 좀</td><td>0.84</td><td>0.69</td></tr><tr><td>재미없을 줄 알았는데 의외로 재밌다</td><td>0.92</td><td>0.72</td></tr><tr><td>재밌을 줄 알았는데 아니었다</td><td>0.57</td><td>0.67</td></tr><tr><td>돈이 아깝지 않은 영화</td><td>0.63</td><td>0.18</td></tr><tr><td>돈이 아깝다</td><td>0.00</td><td>0.00</td></tr><tr><td>시간 가는 줄 몰랐다</td><td>0.44</td><td>0.44</td></tr><tr><td>시간이 아깝다</td><td>0.00</td><td>0.00</td></tr></tbody>
+</table>
+<p>표의 숫자는 긍정 확률이다. "돈이 아깝지 않은 영화"에서 두 모델의 차이가 가장 크다. LSTM(0.63)은 "아깝" 뒤의 부정어를 반영했지만 TF-IDF(0.18)는 "아깝"에 끌렸다. 반면 "좋았다고 하기엔 좀"은 둘 다 긍정으로 틀렸고, "재밌을 줄 알았는데 아니었다"도 둘 다 0.5를 넘겼다. "시간 가는 줄 몰랐다"는 관용구라서 둘 다 판단하지 못한다. LSTM이 순서를 볼 수는 있지만, 부정과 유보를 안정적으로 다룰 만큼 배우지는 못했다.</p>
 
 <h2 data-min="10" data-kind="project">7단계: 보고서</h2>
 <p>결과를 다섯 문장 이내로 정리한다. 무엇을 비교했고(데이터, 모델, 설정), 무엇이 얼마나 나았으며, 왜 그렇다고 보는지, 남은 문제가 무엇인지를 쓴다.</p>
 <details class="sol"><summary>보고서 예시</summary>
-{{REPORT}}
+<p>NSMC 리뷰 약 14만 개로 감성 분류기를 학습하고 평가 리뷰 49,974개로 비교했다. 글자 1~4-gram TF-IDF + 로지스틱 회귀가 87.0%, 음절 단위 2층 양방향 LSTM이 86.6%로, 간단한 기준선이 통계적으로 뚜렷하게(갈린 답 2,259개 대 2,056개) 앞섰다. 두 모델은 서로 다른 리뷰에서 틀려 확률을 평균하면 87.6%로 올랐다. 단어 단위 TF-IDF가 81.6%에 그친 것은 한국어의 활용과 띄어쓰기 때문에 같은 표현이 여러 특징으로 흩어지기 때문이다. 남은 오류는 반어, 비교, 한정처럼 단어의 감성과 문장의 감성이 다른 경우에 몰려 있어, 다음 단계로 사전학습 언어 모델의 미세조정을 제안한다.</p>
 </details>
 
 <h2 data-min="10" data-kind="project">확장 과제</h2>
