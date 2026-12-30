@@ -22,7 +22,7 @@
     const tok = ['그', '배우', '연기', '좋다'];
     const X = [[1, .2, 0], [.8, 1, .1], [.1, .9, .6], [-.4, .3, 1.2]];
     const WQ = [[1.2, -.3], [.1, .9], [-.5, .8]], WK = [[.4, .2], [1.1, .3], [-.2, 1.0]], WV = [[1, 0], [.3, .8], [-.2, 1]];
-    const cv = ui.canvas(ui.body, 0, { aspect: .62, minH: 380, maxH: 430, label: 'QKV 행렬 계산' });
+    const cv = ui.canvas(ui.body, 360, { label: 'QKV 행렬 계산' });
     let row = 0, scale = 1, causal = false;
     ui.select({ label: '질의', options: tok.map((t, i) => [i, t]), value: 0, onChange: v => { row = +v; draw(); } });
     ui.slider({ label: '점수 배율', min: .1, max: 4, step: .1, value: 1, fmt: v => '×' + v.toFixed(1), onInput: v => { scale = v; draw(); } });
@@ -43,17 +43,30 @@
       if (o.hl !== undefined) { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.2; ctx.strokeRect(x - 1.5, y + o.hl * ch - 1.5, M[0].length * cw + 1.5, ch + 1.5); }
     }
     function draw() {
-      cv.size(); const ctx = cv.ctx, W = cv.w, narrow = W < 480;
+      const narrow = cv.el.parentElement.clientWidth < 480; cv.hOpt = narrow ? 540 : 364; cv.size();
+      const ctx = cv.ctx, W = cv.w;
       const Q = matmul(X, WQ), K = matmul(X, WK), Vv = matmul(X, WV), S = matmul(Q, T_(K));
-      const Z = S.map((r, i) => r.map((v, j) => causal && j > i ? -Infinity : v * scale / Math.SQRT2)), A = Z.map(softmax), O = matmul(A, Vv);
-      const S2 = S.map((r, i) => r.map((v, j) => causal && j > i ? -Infinity : v));
-      const cw = Math.min(46, (W - (narrow ? 70 : 120)) / 10.6), ch = narrow ? 24 : 27, y1 = 34, y2 = y1 + 4 * ch + 76;
-      const gap = (W - 6 * cw) / 4;
-      grid(ctx, Q, gap, y1, cw, ch, { title: 'Q (4×2)', rows: tok, hl: row }); grid(ctx, K, 2 * gap + 2 * cw, y1, cw, ch, { title: 'K (4×2)', rows: tok }); grid(ctx, Vv, 3 * gap + 4 * cw, y1, cw, ch, { title: 'V (4×2)', rows: tok });
-      const g2 = Math.max(26, (W - 10 * cw) / 4);
-      grid(ctx, S2, g2, y2, cw, ch, { title: '점수 QKᵀ', rows: tok, cols: tok, hl: row }); grid(ctx, A, 2 * g2 + 4 * cw, y2, cw, ch, { title: '가중치 A', cols: tok, prob: true, hl: row }); grid(ctx, O, 3 * g2 + 8 * cw, y2, cw, ch, { title: '출력 AV', hl: row });
+      const hide = (i, j) => causal && j > i, Z = S.map((r, i) => r.map((v, j) => hide(i, j) ? -Infinity : v * scale / Math.SQRT2));
+      const A = Z.map(softmax), O = matmul(A, Vv), S2 = S.map((r, i) => r.map((v, j) => hide(i, j) ? -Infinity : v));
+      const ch = 27, y1 = 34, y2 = y1 + 4 * ch + 62, cw = narrow ? Math.min(44, (W - 96) / 6) : 46;
+      const g1 = (W - 6 * cw) / (narrow ? 3 : 4);
+      grid(ctx, Q, narrow ? g1 * .9 : g1, y1, cw, ch, { title: 'Q (4×2)', rows: tok, hl: row });
+      grid(ctx, K, (narrow ? 1.85 : 2) * g1 + 2 * cw, y1, cw, ch, { title: 'K (4×2)', rows: tok });
+      grid(ctx, Vv, (narrow ? 2.8 : 3) * g1 + 4 * cw, y1, cw, ch, { title: 'V (4×2)', rows: tok });
+      let yEnd;
+      if (narrow) {
+        const y3 = y2 + 4 * ch + 62, x0 = 36; yEnd = y3 + 4 * ch;
+        grid(ctx, S2, x0, y2, cw, ch, { title: '점수 QKᵀ', rows: tok, cols: tok, hl: row });
+        grid(ctx, A, x0, y3, cw, ch, { title: '가중치 A', rows: tok, cols: tok, prob: true, hl: row });
+        grid(ctx, O, W - 2 * cw - 4, y3, cw, ch, { title: '출력 AV', hl: row });
+      } else {
+        const g2 = (W - 10 * cw) / 4; yEnd = y2 + 4 * ch;
+        grid(ctx, S2, g2, y2, cw, ch, { title: '점수 QKᵀ', rows: tok, cols: tok, hl: row });
+        grid(ctx, A, 2 * g2 + 4 * cw, y2, cw, ch, { title: '가중치 A', cols: tok, prob: true, hl: row });
+        grid(ctx, O, 3 * g2 + 8 * cw, y2, cw, ch, { title: '출력 AV', hl: row });
+      }
       const a = A[row], best = a.indexOf(Math.max(...a));
-      text(ctx, `출력("${tok[row]}") = ` + a.map((v, j) => v > .0005 ? `${v.toFixed(2)}·V(${tok[j]})` : null).filter(Boolean).join(' + '), W / 2, y2 + 4 * ch + 26, { font: narrow ? '11px "Noto Sans KR", sans-serif' : V.FONT, color: V.pal().text2 });
+      text(ctx, `출력("${tok[row]}") = ` + a.map((v, j) => v > .0005 ? `${v.toFixed(2)}·V(${tok[j]})` : null).filter(Boolean).join(' + '), W / 2, yEnd + 26, { font: narrow ? '11px "Noto Sans KR", sans-serif' : V.FONT, color: V.pal().text2 });
       ui.setRO(`"${tok[row]}"이(가) 가장 많이 보는 토큰: "${tok[best]}" (${a[best].toFixed(2)}).  가중치의 합 ${a.reduce((p, q) => p + q, 0).toFixed(2)}`);
     }
     draw(); V.onEnv(el, draw);
