@@ -142,9 +142,88 @@ for name, p in model.named_parameters():                    # 특징 추출: 머
     <details class="sol"><summary>풀이</summary><p>흑백 한 채널을 세 번 복사해 RGB 형식으로 만들고(또는 첫 합성곱의 가중치를 채널 방향으로 더해 1채널 합성곱으로 바꾼다), ImageNet 정규화를 그대로 쓴다. 데이터가 적고 분포가 다르므로 앞쪽 단계는 아주 작은 학습률로, 뒤쪽 단계와 머리는 크게 미세조정한다. 좌우 뒤집기는 장기 위치(심장은 왼쪽)를 바꾸므로 피하고, 작은 회전·밝기·대비 변화를 쓴다. 의료 영상으로 사전학습한 모델이 있으면 그쪽을 쓴다.</p></details></li>
 </ol>
 
-<h2 data-min="60" data-kind="project">미니 프로젝트: Flowers102 전이학습</h2>
-<section class="project" data-title="꽃 102종을 클래스당 10장으로 분류하기: 처음부터, 특징 추출, 미세조정, 증강, CutMix 비교" data-min="60">
+<h2 data-min="75" data-kind="project">미니 프로젝트: Flowers102 전이학습</h2>
+<section class="project" data-title="꽃 102종을 클래스당 10장으로 분류하기: 처음부터, 특징 추출, 미세조정, 증강, CutMix 비교" data-min="75">
 <p class="lead">ResNet-18로 같은 조건에서 여섯 가지 방법을 학습해 검증 정확도로 비교하고, 가장 좋은 방법으로 테스트 세트를 평가한다.</p>
 <p><a class="colab" data-nb="d34_transfer.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<ol class="steps">
+  <li><b>데이터.</b> Oxford Flowers102의 공식 분할을 쓴다. 학습 1,020장(클래스당 10장), 검증 1,020장, 테스트 6,149장이다. 테스트가 학습보다 여섯 배 많은 특이한 분할이라, 적은 데이터로 배우는 능력을 재기에 알맞다.</li>
+  <li><b>여섯 가지 방법.</b> 모두 ResNet-18이고, 옵티마이저(AdamW), 스케줄, 레이블 스무딩 0.1이 같다. 처음부터 학습은 30에폭, 나머지는 15에폭이다.
+<table>
+  <thead><tr><th>방법</th><th>학습하는 파라미터</th><th>증강</th><th>검증 정확도</th></tr></thead>
+  <tbody>
+    <tr><td>처음부터 학습 (30에폭)</td><td>1,123만</td><td>자르기 + 뒤집기</td><td>45.0%</td></tr>
+    <tr><td>특징 추출 (마지막 층만)</td><td>5만 2천</td><td>자르기 + 뒤집기</td><td>79.9%</td></tr>
+    <tr><td><b>미세조정, 차등 학습률</b></td><td>1,123만</td><td>자르기 + 뒤집기</td><td><b>92.7%</b></td></tr>
+    <tr><td>미세조정, 모든 층 같은 학습률</td><td>1,123만</td><td>자르기 + 뒤집기</td><td>91.9%</td></tr>
+    <tr><td>미세조정, 증강 없음</td><td>1,123만</td><td>없음</td><td>89.3%</td></tr>
+    <tr><td>미세조정 + CutMix</td><td>1,123만</td><td>자르기 + 뒤집기 + CutMix</td><td>90.7%</td></tr>
+  </tbody>
+</table>
+<figure class="fig">
+<svg viewBox="0 0 640 290" width="640" role="img" aria-label="방법별 5, 10, 15에폭의 검증 정확도">
+  <g font-size="12">
+  <line x1="62" y1="244.0" x2="624" y2="244.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="248.0" text-anchor="end" class="s-txm" font-size="11">65</text>
+  <line x1="62" y1="205.7" x2="624" y2="205.7" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="209.7" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="167.3" x2="624" y2="167.3" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="171.3" text-anchor="end" class="s-txm" font-size="11">75</text>
+  <line x1="62" y1="129.0" x2="624" y2="129.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="133.0" text-anchor="end" class="s-txm" font-size="11">80</text>
+  <line x1="62" y1="90.7" x2="624" y2="90.7" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="94.7" text-anchor="end" class="s-txm" font-size="11">85</text>
+  <line x1="62" y1="52.3" x2="624" y2="52.3" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="56.3" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">95</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="260" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="260" text-anchor="middle" class="s-txm" font-size="11">10</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="244" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="260" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="230" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,80.2 343.0,38.8 624.0,32.0" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="80.2" r="2.6"/><circle cx="343.0" cy="38.8" r="2.6"/><circle cx="624.0" cy="32.0" r="2.6"/></g>
+  <polyline points="62.0,147.8 343.0,44.1 624.0,38.1" class="s-teal" stroke-width="2" fill="none"/>
+  <g class="s-tealf"><circle cx="62.0" cy="147.8" r="2.6"/><circle cx="343.0" cy="44.1" r="2.6"/><circle cx="624.0" cy="38.1" r="2.6"/></g>
+  <polyline points="62.0,186.9 343.0,59.8 624.0,47.0" class="s-org" stroke-width="2" fill="none"/>
+  <g class="s-orgf"><circle cx="62.0" cy="186.9" r="2.6"/><circle cx="343.0" cy="59.8" r="2.6"/><circle cx="624.0" cy="47.0" r="2.6"/></g>
+  <polyline points="62.0,74.9 343.0,58.3 624.0,57.6" class="s-red" stroke-width="2" fill="none"/>
+  <g class="s-redf"><circle cx="62.0" cy="74.9" r="2.6"/><circle cx="343.0" cy="58.3" r="2.6"/><circle cx="624.0" cy="57.6" r="2.6"/></g>
+  <polyline points="62.0,214.7 343.0,135.7 624.0,129.8" class="s-mu" stroke-width="2" fill="none" stroke-dasharray="5 3"/>
+  <g class="s-mu"><circle cx="62.0" cy="214.7" r="2.6"/><circle cx="343.0" cy="135.7" r="2.6"/><circle cx="624.0" cy="129.8" r="2.6"/></g>
+  <rect x="439.8" y="144" width="170.2" height="96" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="445.8" y1="156" x2="469.8" y2="156" class="s-ac" stroke-width="2"/>
+  <text x="475.8" y="160" class="s-tx" font-size="11">미세조정 (차등 학습률)</text>
+  <line x1="445.8" y1="174" x2="469.8" y2="174" class="s-teal" stroke-width="2"/>
+  <text x="475.8" y="178" class="s-tx" font-size="11">미세조정 (같은 학습률)</text>
+  <line x1="445.8" y1="192" x2="469.8" y2="192" class="s-org" stroke-width="2"/>
+  <text x="475.8" y="196" class="s-tx" font-size="11">미세조정 + CutMix</text>
+  <line x1="445.8" y1="210" x2="469.8" y2="210" class="s-red" stroke-width="2"/>
+  <text x="475.8" y="214" class="s-tx" font-size="11">미세조정, 증강 없음</text>
+  <line x1="445.8" y1="228" x2="469.8" y2="228" class="s-mu" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="475.8" y="232" class="s-tx" font-size="11">특징 추출</text>
+  <text x="343.0" y="282" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="129.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 129.0)">검증 정확도 (%)</text>
+  </g>
+</svg>
+<figcaption>사전학습을 쓴 다섯 방법의 검증 정확도 (5, 10, 15에폭). 처음부터 학습한 모델은 30에폭 뒤에도 45%라 그림의 범위 밖에 있다.</figcaption>
+</figure></li>
+  <li><b>결과 읽기.</b>
+<ul>
+  <li><b>사전학습의 효과가 압도적이다.</b> 같은 구조, 같은 데이터인데 출발점만 바꿔 오류가 55%에서 7%로 줄었다. 마지막 층 5만 개만 학습해도 처음부터 1,123만 개를 학습한 것보다 35%p 높다.</li>
+  <li><b>특징 추출보다 미세조정이 낫다.</b> ImageNet의 특징만으로는 비슷한 꽃을 구별하기에 모자라고, 꽃잎의 무늬 같은 세부에 맞게 층을 고칠 필요가 있다.</li>
+  <li><b>차등 학습률의 이득은 여기서는 확실하지 않다.</b> 92.7%와 91.9%의 차이는 검증 이미지 1,020장 중 8장이다. 이 크기의 표본에서 정확도의 표준오차가 약 0.8%p이므로 우연일 수 있다. 다만 5에폭에서는 86.4%와 77.6%로 차이가 크다. 큰 학습률이 앞쪽 층을 흔들었다가 나중에 회복한 것이다.</li>
+  <li><b>증강은 끝까지 갈 때 이득이 난다.</b> 증강이 없는 모델은 5에폭에서 가장 앞서지만 그 뒤로 거의 오르지 않는다.</li>
+  <li><b>CutMix는 도움이 되지 않았다.</b> 학습 손실이 1.49로 다른 방법(0.8~0.9)보다 훨씬 높다. 섞은 이미지는 어려운 문제라 15에폭으로는 충분히 배우지 못했다. 강한 규제는 큰 모델을 오래 학습할 때 쓴다. 기법의 이름값이 아니라 자기 데이터에서 잰 값으로 고른다.</li>
+</ul>
+<figure class="fig">
+<img src="assets/img/day34_mix.jpg" width="1200" height="608" alt="Mixup과 CutMix로 섞은 꽃 이미지" loading="lazy">
+<figcaption>위는 Mixup, 아래는 CutMix. 정답도 같은 비율로 섞는다.</figcaption>
+</figure></li>
+  <li><b>최종 평가.</b> 검증에서 가장 높았던 차등 학습률 미세조정 모델을 골라 테스트 6,149장을 한 번 평가하면 <b>90.7%</b>다. 검증(92.7%)보다 2%p 낮다. 여섯 방법 중 가장 높은 값을 골랐으므로 검증 점수에는 운이 섞여 있다. 최종 성능으로 보고할 숫자는 테스트 정확도다.</li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU로 약 47분 걸렸다. 또 torchvision의 가중치를 내려받을 수 없어, 같은 ResNet-18 구조에 timm이 공개한 ImageNet 가중치 <code>resnet18_a1_0</code>을 썼다. 노트북에서 <code>WEIGHTS = "timm_a1"</code>로 바꾸면 같은 조건이 된다. 기본값인 torchvision 가중치로는 숫자가 조금 다르게 나온다.</p></div>
 </section>
