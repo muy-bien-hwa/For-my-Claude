@@ -162,6 +162,8 @@ kbd { font-size: 12px; border: 1px solid var(--border-strong); border-bottom-wid
 table { border-collapse: collapse; width: 100%; margin: 20px 0 24px; font-size: 14.5px; display: block; overflow-x: auto; }
 thead th { background: var(--surface-2); font-weight: 700; color: var(--text); }
 th, td { border-bottom: 1px solid var(--border); padding: 10px 14px; text-align: left; vertical-align: top; line-height: 1.6; }
+th, td { word-break: keep-all; }   /* 한글이 한 글자씩 세로로 쪼개지지 않게 띄어쓰기에서만 줄을 바꾼다. 넘치면 표 안에서 가로로 민다 */
+@media (max-width: 640px) { th, td { padding: 8px 10px; } }
 table caption { caption-side: top; text-align: left; font-size: 13.5px; color: var(--muted); padding-bottom: 8px; }
 
 /* 학습 목표 */

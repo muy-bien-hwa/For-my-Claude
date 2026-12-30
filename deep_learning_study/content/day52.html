@@ -97,7 +97,86 @@ print(f"{t}단계 뒤  한 단계씩: 평균 {x.mean():.3f} 표준편차 {x.std(
 <section class="project" data-title="작은 U-Net으로 MNIST 확산 모델을 학습하고, 가이던스의 세기와 샘플링 단계 수를 비교하기" data-min="55">
 <p class="lead">레이블을 조건으로 받는 124만 개짜리 U-Net을 학습해 원하는 숫자를 만든다. 따로 학습한 분류기로 "요청한 숫자가 맞게 나왔는가"와 "얼마나 다양한가"를 재고, 가이던스와 단계 수를 바꿔 가며 비교한다.</p>
 <p><a class="colab" data-nb="d52_ddpm.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<ol class="steps">
+  <li><b>순방향 확인.</b> 단계는 $T = 400$, 코사인 스케줄이다. 한 단계씩 150번 섞은 값의 평균과 표준편차(0.574, 0.567)가 닫힌 식의 값(0.583, 0.563)과 표본 오차 안에서 맞는지 먼저 확인한다.
+<figure class="fig">
+<img src="assets/img/day52_forward.png" width="1200" height="160" alt="숫자 5에 잡음이 섞여 가는 과정" loading="lazy">
+<figcaption>학습 이미지 한 장의 순방향 과정. 200단계까지는 5를 알아볼 수 있고, 300단계를 넘으면 사람의 눈에는 잡음뿐이다.</figcaption>
+</figure></li>
+  <li><b>모델과 학습.</b> 앞의 그림과 같은 U-Net(124만 개)으로 8에폭 학습한다. 학습 코드의 핵심은 여섯 줄이다.
+<pre><code class="language-python">y[torch.rand(B) &lt; 0.1] = 10                                   # 10%는 "조건 없음"으로 바꾼다
+t = torch.randint(0, T, (B,))                                 # 무작위 단계
+eps = torch.randn_like(x0)                                    # 섞을 잡음 = 정답
+xt = abar[t].sqrt() * x0 + (1 - abar[t]).sqrt() * eps         # 한 번에 t단계로
+loss = F.mse_loss(model(xt, t, y), eps)
+loss.backward(); opt.step()</code></pre>
+<p>손실은 첫 에폭 평균 0.186에서 둘째 에폭 0.047로 급히 떨어진 뒤 0.039까지 천천히 줄어든다. GAN과 달리 출렁이지 않는다. 표본은 가중치의 지수 이동 평균(EMA)으로 만든다.</p></li>
+  <li><b>잡음에서 숫자로.</b> "7"을 조건으로 순수한 잡음에서 400단계를 거꾸로 간다.
+<figure class="fig">
+<img src="assets/img/day52_reverse.png" width="1200" height="329" alt="역방향 과정에서 숫자 7이 나타나는 모습" loading="lazy">
+<figcaption>위는 그 단계의 이미지 $x_t$, 아래는 그 순간 모델이 어림한 깨끗한 이미지 $\hat{x}_0$다.</figcaption>
+</figure>
+<p>300단계에서 $x_t$는 잡음으로만 보이지만 모델은 이미 뭉툭한 7을 어림하고 있다. 큰 모양은 앞쪽(t가 큰 단계)에서, 아래쪽의 짧은 가로획 같은 세부는 100단계 안팎에서 정해졌다.</p></li>
+  <li><b>원하는 숫자 만들기.</b> DDIM 50단계, $w = 2$로 0부터 9까지 네 번씩 생성했다.
+<figure class="fig">
+<img src="assets/img/day52_samples.png" width="1100" height="530" alt="0부터 9까지 네 번씩 생성한 숫자" loading="lazy">
+<figcaption>고르지 않은 결과다. 줄마다 시드를 바꾸었고, 열마다 요청한 숫자가 다르다.</figcaption>
+</figure>
+<p>40장 모두 요청한 숫자로 읽힌다. VAE(50일차)의 표본보다 획이 또렷하다. 대신 작은 점이 남거나(1행의 0, 9) 획이 뭉친 것(4행의 5)이 있다. 작은 모델과 짧은 학습의 흔적이다.</p></li>
+  <li><b>가이던스의 세기.</b> $w$마다 500장(숫자마다 50장)을 만들어, 정확도 98.4%인 분류기로 요청한 숫자가 나온 비율을 재고, 같은 숫자끼리의 특징이 퍼진 정도를 실제 테스트 이미지와 비교한다.
+<figure class="fig">
+<svg viewBox="0 0 640 240" width="640" role="img" aria-label="가이던스 세기에 따른 조건 정확도와 다양성">
+  <g font-size="12">
+  <line x1="62" y1="194.0" x2="624" y2="194.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="198.0" text-anchor="end" class="s-txm" font-size="11">0</text>
+  <line x1="62" y1="144.0" x2="624" y2="144.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="148.0" text-anchor="end" class="s-txm" font-size="11">0.5</text>
+  <line x1="62" y1="94.0" x2="624" y2="94.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="98.0" text-anchor="end" class="s-txm" font-size="11">1</text>
+  <line x1="62" y1="44.0" x2="624" y2="44.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="48.0" text-anchor="end" class="s-txm" font-size="11">1.5</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="210" text-anchor="middle" class="s-txm" font-size="11">0</text>
+  <line x1="132.2" y1="14" x2="132.2" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="132.2" y="210" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="202.5" y1="14" x2="202.5" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="202.5" y="210" text-anchor="middle" class="s-txm" font-size="11">2</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="210" text-anchor="middle" class="s-txm" font-size="11">4</text>
+  <line x1="483.5" y1="14" x2="483.5" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="483.5" y="210" text-anchor="middle" class="s-txm" font-size="11">6</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="194" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="210" text-anchor="middle" class="s-txm" font-size="11">8</text>
+  <rect x="62" y="14" width="562" height="180" fill="none" class="s-mu" stroke-width="1"/>
+  <line x1="62" y1="94.0" x2="624" y2="94.0" class="s-mu" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <polyline points="62.0,185.4 132.2,101.2 202.5,94.4 343.0,94.0 624.0,94.0" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="185.4" r="2.6"/><circle cx="132.2" cy="101.2" r="2.6"/><circle cx="202.5" cy="94.4" r="2.6"/><circle cx="343.0" cy="94.0" r="2.6"/><circle cx="624.0" cy="94.0" r="2.6"/></g>
+  <polyline points="62.0,19.0 132.2,82.0 202.5,108.0 343.0,121.0 624.0,126.0" class="s-org" stroke-width="2" fill="none"/>
+  <g class="s-orgf"><circle cx="62.0" cy="19.0" r="2.6"/><circle cx="132.2" cy="82.0" r="2.6"/><circle cx="202.5" cy="108.0" r="2.6"/><circle cx="343.0" cy="121.0" r="2.6"/><circle cx="624.0" cy="126.0" r="2.6"/></g>
+  <rect x="464.9" y="18" width="145.1" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="470.9" y1="30" x2="494.9" y2="30" class="s-ac" stroke-width="2"/>
+  <text x="500.9" y="34" class="s-tx" font-size="11">조건 정확도</text>
+  <line x1="470.9" y1="48" x2="494.9" y2="48" class="s-org" stroke-width="2"/>
+  <text x="500.9" y="52" class="s-tx" font-size="11">다양성 (실제 = 1)</text>
+  <text x="343.0" y="232" text-anchor="middle" class="s-txm">가이던스 w</text>
+  <text x="14" y="104.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 104.0)">값</text>
+  </g>
+</svg>
+<figcaption>가이던스를 키우면 조건은 정확해지고 다양성은 줄어든다.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>w</th><th>조건 정확도</th><th>다양성</th><th>뜻</th></tr></thead>
+  <tbody><tr><td>0</td><td>8.6%</td><td>1.75</td><td>조건 무시. 무작위로 맞힐 확률(10%)과 같다</td></tr><tr><td>1</td><td>92.8%</td><td>1.12</td><td>조건부 예측 그대로</td></tr><tr><td><b>2</b></td><td><b>99.6%</b></td><td><b>0.86</b></td><td>대부분 맞고 다양성도 남는다</td></tr><tr><td>4</td><td>100%</td><td>0.73</td><td rowspan="2">전형적인 모양으로 몰린다</td></tr><tr><td>8</td><td>100%</td><td>0.68</td></tr></tbody>
+</table>
+<p>$w = 2$와 8의 정확도 차이는 0.4%p뿐인데 다양성은 0.86에서 0.68로 준다. 조건을 충분히 지키는 가장 작은 값을 고르는 것이 좋다.</p></li>
+  <li><b>몇 단계면 충분한가.</b> $w = 2$에서 DDIM의 단계 수를 바꾼다.
+<table>
+  <thead><tr><th>단계 수</th><th>조건 정확도</th><th>다양성</th><th>500장 생성 시간</th></tr></thead>
+  <tbody><tr><td>2</td><td>53.4%</td><td>1.02</td><td>1.8초</td></tr><tr><td><b>5</b></td><td><b>99.8%</b></td><td>0.83</td><td>4.4초</td></tr><tr><td>10</td><td>99.8%</td><td>0.83</td><td>8.2초</td></tr><tr><td>20</td><td>99.8%</td><td>0.85</td><td>13.1초</td></tr><tr><td>50</td><td>99.6%</td><td>0.86</td><td>28.2초</td></tr></tbody>
+</table>
+<p>학습은 400단계로 했지만 5단계만으로도 분류기는 99.8%를 요청한 숫자로 읽는다. MNIST처럼 단순한 데이터라 가능한 일이고, 이 지표는 숫자로 읽히는지만 볼 뿐 획의 매끄러움은 보지 않는다. 사진에서는 20~50단계가 보통이다. 2단계는 한 번에 너무 멀리 뛰어 절반이 무너진다.</p></li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(bfloat16 혼합 정밀도)로 약 17분 걸렸다. 다양성은 분류기의 특징 64개로 잰 상대적인 값이라 다른 실험의 값과 비교할 수 없다.</p></div>
 </section>
 
 <h2 data-min="5" data-kind="review">정리</h2>

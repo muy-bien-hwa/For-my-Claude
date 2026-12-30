@@ -110,7 +110,122 @@ plt.axis("equal"); plt.legend(); plt.show()
 <section class="project" data-title="Fashion-MNIST로 DCGAN을 학습하고, 손실이 아닌 지표로 품질과 다양성을 평가하기" data-min="65">
 <p class="lead">의류 이미지 6만 장으로 DCGAN을 학습한다. 에폭마다 손실과 함께 분류기의 특징으로 잰 프레셰 거리(FID와 같은 식)를 기록해 둘이 어떻게 다르게 움직이는지 보고, 클래스 분포로 모드 붕괴를, 최근접 이웃으로 외우기를 점검한다.</p>
 <p><a class="colab" data-nb="d51_dcgan.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<ol class="steps">
+  <li><b>모델.</b> 앞의 구조 그대로다. 생성자는 57만 8천 개, 판별자는 10만 9천 개다. 가중치는 표준편차 0.02로 초기화하고, Adam(학습률 0.0002, $\beta_1$ = 0.5)과 배치 128로 15에폭 학습한다.</li>
+  <li><b>평가 도구를 먼저 만든다.</b> 테스트 정확도 90.8%인 의류 분류기를 따로 학습해, 그 특징 128개로 프레셰 거리를 잰다. 기준을 알아야 값을 읽을 수 있다. 실제 학습 이미지 5,000장과 테스트 이미지의 거리는 1.0, 무작위 잡음의 거리는 1,317이다. 공식 FID와 특징이 다르므로 논문의 값과는 비교할 수 없다.</li>
+  <li><b>학습 과정.</b> 같은 잡음 10개가 에폭마다 무엇이 되는지 본다.
+<figure class="fig">
+<img src="assets/img/day51_progress.png" width="1200" height="763" alt="에폭 1, 2, 3, 5, 10, 15에서 같은 잡음으로 만든 의류 이미지" loading="lazy">
+<figcaption>위에서 아래로 1, 2, 3, 5, 10, 15에폭. 같은 세로줄은 같은 잡음이다. 윤곽이 먼저 잡히고 소매, 구두창 같은 세부가 나중에 나타난다.</figcaption>
+</figure></li>
+  <li><b>손실과 품질은 따로 움직인다.</b>
+<figure class="fig">
+<svg viewBox="0 0 640 210" width="640" role="img" aria-label="에폭별 손실">
+  <g font-size="12">
+  <line x1="62" y1="164.0" x2="624" y2="164.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="168.0" text-anchor="end" class="s-txm" font-size="11">0.8</text>
+  <line x1="62" y1="134.0" x2="624" y2="134.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="138.0" text-anchor="end" class="s-txm" font-size="11">1</text>
+  <line x1="62" y1="104.0" x2="624" y2="104.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="108.0" text-anchor="end" class="s-txm" font-size="11">1.2</text>
+  <line x1="62" y1="74.0" x2="624" y2="74.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="78.0" text-anchor="end" class="s-txm" font-size="11">1.4</text>
+  <line x1="62" y1="44.0" x2="624" y2="44.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="48.0" text-anchor="end" class="s-txm" font-size="11">1.6</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">1.8</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="180" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="180" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="180" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="180" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="180" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="180" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="180" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="180" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="150" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,141.9 102.1,116.2 142.3,100.9 182.4,97.5 222.6,96.6 262.7,95.9 302.9,96.1 343.0,96.7 383.1,96.2 423.3,96.9 463.4,97.4 503.6,97.5 543.7,97.9 583.9,97.7 624.0,98.0" class="s-red" stroke-width="2" fill="none"/>
+  <polyline points="62.0,32.1 102.1,90.6 142.3,112.3 182.4,117.5 222.6,120.1 262.7,121.0 302.9,120.7 343.0,119.4 383.1,119.9 423.3,119.6 463.4,117.9 503.6,117.3 543.7,116.1 583.9,116.3 624.0,116.0" class="s-ac" stroke-width="2" fill="none"/>
+  <rect x="502.70000000000005" y="18" width="107.3" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="508.70000000000005" y1="30" x2="532.7" y2="30" class="s-red" stroke-width="2"/>
+  <text x="538.7" y="34" class="s-tx" font-size="11">판별자 손실</text>
+  <line x1="508.70000000000005" y1="48" x2="532.7" y2="48" class="s-ac" stroke-width="2"/>
+  <text x="538.7" y="52" class="s-tx" font-size="11">생성자 손실</text>
+  <text x="343.0" y="202" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="89.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 89.0)">손실</text>
+  </g>
+</svg>
+<figcaption>손실. 4에폭부터 두 손실이 거의 그대로다.</figcaption>
+</figure>
+<figure class="fig">
+<svg viewBox="0 0 640 210" width="640" role="img" aria-label="에폭별 프레셰 거리">
+  <g font-size="12">
+  <line x1="62" y1="164.0" x2="624" y2="164.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="168.0" text-anchor="end" class="s-txm" font-size="11">0</text>
+  <line x1="62" y1="124.5" x2="624" y2="124.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="128.5" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="85.1" x2="624" y2="85.1" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="89.1" text-anchor="end" class="s-txm" font-size="11">100</text>
+  <line x1="62" y1="45.6" x2="624" y2="45.6" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="49.6" text-anchor="end" class="s-txm" font-size="11">150</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="180" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="180" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="180" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="180" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="180" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="180" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="180" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="164" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="180" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="150" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,18.4 102.1,90.5 142.3,110.8 182.4,119.6 222.6,118.9 262.7,131.6 302.9,135.0 343.0,134.7 383.1,131.1 423.3,144.9 463.4,145.2 503.6,149.4 543.7,149.2 583.9,148.9 624.0,151.0" class="s-grn" stroke-width="2" fill="none"/>
+  <g class="s-grnf"><circle cx="62.0" cy="18.4" r="2.6"/><circle cx="102.1" cy="90.5" r="2.6"/><circle cx="142.3" cy="110.8" r="2.6"/><circle cx="182.4" cy="119.6" r="2.6"/><circle cx="222.6" cy="118.9" r="2.6"/><circle cx="262.7" cy="131.6" r="2.6"/><circle cx="302.9" cy="135.0" r="2.6"/><circle cx="343.0" cy="134.7" r="2.6"/><circle cx="383.1" cy="131.1" r="2.6"/><circle cx="423.3" cy="144.9" r="2.6"/><circle cx="463.4" cy="145.2" r="2.6"/><circle cx="503.6" cy="149.4" r="2.6"/><circle cx="543.7" cy="149.2" r="2.6"/><circle cx="583.9" cy="148.9" r="2.6"/><circle cx="624.0" cy="151.0" r="2.6"/></g>
+  <rect x="502.70000000000005" y="18" width="107.3" height="24" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="508.70000000000005" y1="30" x2="532.7" y2="30" class="s-grn" stroke-width="2"/>
+  <text x="538.7" y="34" class="s-tx" font-size="11">프레셰 거리</text>
+  <text x="343.0" y="202" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="89.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 89.0)">프레셰 거리</text>
+  </g>
+</svg>
+<figcaption>같은 학습의 프레셰 거리. 손실이 멈춘 동안에도 56에서 17로 계속 줄어든다.</figcaption>
+</figure>
+<p>4에폭부터 15에폭까지 판별자의 손실은 1.24~1.25, 생성자의 손실은 1.09~1.12에서 움직이지 않는다. 손실만 보면 학습이 끝난 것 같지만 그동안 거리는 3분의 1 아래로 줄었다. 두 신경망이 같은 속도로 강해져 서로의 이득을 지웠기 때문이다. 판별자가 실제 이미지에 준 확률은 평균 0.52, 가짜에는 0.38로, 끝까지 0.5 근처에서 팽팽했다.</p></li>
+  <li><b>고르지 않은 표본 40장.</b>
+<figure class="fig">
+<img src="assets/img/day51_samples.png" width="1100" height="461" alt="DCGAN이 만든 의류 이미지 40장" loading="lazy">
+<figcaption>차례로 뽑은 40장. 바지, 부츠, 운동화처럼 윤곽이 뚜렷한 것은 그럴듯하고, 무늬가 복잡하거나 샌들처럼 가는 선이 많은 것은 무너진다.</figcaption>
+</figure></li>
+  <li><b>모드 붕괴 점검.</b> 생성 이미지 5,000장을 분류기로 나눈 개수다. 고르다면 500장씩이다.
+<table><thead><tr><th>종류</th><th>개수</th><th>종류</th><th>개수</th></tr></thead><tbody><tr><td>티셔츠</td><td>310</td><td>샌들</td><td>636</td></tr><tr><td>바지</td><td>555</td><td>셔츠</td><td><b>897</b></td></tr><tr><td>풀오버</td><td><b>194</b></td><td>운동화</td><td>408</td></tr><tr><td>드레스</td><td>465</td><td>가방</td><td>500</td></tr><tr><td>코트</td><td>519</td><td>부츠</td><td>516</td></tr></tbody></table>
+<p>열 종류가 모두 나오므로 모드 붕괴는 없다. 다만 고르지 않다. 풀오버(194)와 티셔츠(310)가 적고 셔츠(897)가 많다. 셔츠는 티셔츠, 풀오버, 코트의 중간 모양이라 애매한 윗옷이 모두 셔츠로 분류된 탓도 있다.</p></li>
+  <li><b>외운 것인가.</b> 생성 이미지마다 픽셀 거리로 가장 가까운 학습 이미지를 찾는다.
+<figure class="fig">
+<img src="assets/img/day51_nearest.png" width="1100" height="278" alt="생성 이미지와 가장 가까운 학습 이미지" loading="lazy">
+<figcaption>위는 생성 이미지, 아래는 학습 이미지 6만 장 중 가장 가까운 것.</figcaption>
+</figure>
+<p>종류와 윤곽은 비슷하지만 같은 이미지는 없다. 가장 가까운 학습 이미지까지의 거리는 평균 9.16(최소 4.11)이다. 한 번도 학습에 쓰지 않은 테스트 이미지에서 잰 7.12(최소 1.67)보다 크므로, 학습 이미지를 그대로 내놓고 있지 않다.</p></li>
+  <li><b>판별자의 학습률.</b> 판별자의 학습률만 10배로 올려 3에폭씩 비교했다.
+<table>
+  <thead><tr><th>판별자 학습률</th><th>프레셰 거리</th><th>마지막 배치의 D(실제)</th><th>마지막 배치의 D(가짜)</th></tr></thead>
+  <tbody><tr><td>0.0002 (기본)</td><td>74.2</td><td>0.39</td><td>0.26</td></tr><tr><td>0.002</td><td><b>51.9</b></td><td>0.15</td><td>0.03</td></tr></tbody>
+</table>
+<p>판별자가 강해져 균형이 무너질 것 같지만 3에폭 시점에서는 오히려 더 좋았다. 포화되지 않는 손실은 판별자가 앞서도 기울기를 주고, 앞선 판별자는 더 정확한 방향을 알려 준다. Heusel 등(2017)이 판별자에 더 큰 학습률을 주는 방법(two time-scale update rule)을 제안한 까닭도 이것이다. 대신 확률이 0.03과 0.15로 치우쳐 있어, 오래 학습하면 불안정해질 수 있다. 짧은 실험 한 번이므로 결론은 여기까지다. 15에폭까지 늘려 확인해 보라.</p></li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다(CPU, 약 22분). GAN은 시드에 따라 결과가 크게 달라진다. 여기의 값은 시드 하나의 결과이므로, 두 설정을 비교할 때는 시드를 여러 개로 바꿔 봐야 한다.</p></div>
 </section>
 
 <h2 data-min="5" data-kind="review">정리</h2>

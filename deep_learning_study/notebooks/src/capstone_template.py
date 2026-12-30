@@ -7,6 +7,7 @@
 #
 # - **런타임**: GPU를 권장한다(T4에서 10분 안팎). CPU로도 돌아가지만 40분 안팎 걸린다.
 # - **데이터**: NSMC(https://github.com/e9t/nsmc, CC0 1.0). 레이블 없는 리뷰로는 학습 세트의 텍스트만 쓴다.
+# - **모델**: 실험 E6에서 `klue/bert-base`(CC BY-SA 4.0)를 내려받는다.
 # - 55일차는 1~3단계(정의, 점검, 베이스라인), 56일차는 4~7단계(개선, 평가, 분석, 보고)다.
 
 # %%
@@ -123,7 +124,7 @@ rng = np.random.default_rng(0)
 rng.shuffle(uniq)
 labeled, val, unlabeled = uniq[:2000], uniq[2000:4000], [t for t, _ in uniq[4000:104000]]
 seen = {t for t, _ in uniq}
-test = [r for r in load("ratings_test.txt") if len(r[0]) >= 5 and r[0] not in seen][:5000]
+test = [r for r in load("ratings_test.txt") if len(r[0]) >= 5 and r[0] not in seen][5000:10000]
 print(f"원본 {len(raw):,}개 중 중복 {len(raw) - len(uniq):,}개 제거")
 for name, d in (("레이블 있음", labeled), ("검증", val), ("평가", test)):
     print(f"{name:8s} {len(d):7,}개  긍정 비율 {np.mean([y for _, y in d]):.3f}  글자 수 중앙값 {np.median([len(t) for t, _ in d]):.0f}")
@@ -170,6 +171,7 @@ log_run("B2 TF-IDF 단어", [np.mean((base_word(Xv) > 0.5) == yv)], "1~2-gram", 
 t0 = time.perf_counter()
 base_char = tfidf_lr(Xl, yl, "char_wb", (1, 4))
 log_run("B3 TF-IDF 글자", [np.mean((base_char(Xv) > 0.5) == yv)], "1~4-gram", time.perf_counter() - t0)
+MODELS = {"B3 TF-IDF 글자": base_char}                          # 최종 후보: 이름 → 긍정 확률을 내는 함수
 
 # %% [markdown]
 # **학습 곡선.** 레이블을 100개에서 2,000개까지 늘리며 B3의 검증 정확도를 잰다. 곡선이 아직 오르고 있다면 레이블을 더 모으는 것이 가장 확실한 개선이다. 여기서는 더 모을 수 없으므로 레이블 없는 데이터를 쓸 방법을 찾는다.
@@ -190,7 +192,7 @@ plt.show()
 # %% [markdown]
 # ## 4. 개선 실험
 #
-# **가설.** 레이블 없는 리뷰 10만 개로 언어 모델을 먼저 학습하면(사전학습), 음절을 단어로, 단어를 표현으로 조합하는 법을 레이블 없이 배운다. 그 가중치에서 출발하면 레이블 2,000개로도 신경망이 TF-IDF를 넘을 것이다.
+# **가설 1.** 레이블 없는 리뷰 10만 개로 언어 모델을 먼저 학습하면(사전학습), 음절을 단어로, 단어를 표현으로 조합하는 법을 레이블 없이 배운다. 그 가중치에서 출발하면 레이블 2,000개로도 신경망이 TF-IDF를 넘을 것이다.
 #
 # 비교를 공정하게 하려고 모델 구조와 미세조정 설정은 그대로 두고 **출발점만** 바꾼다.
 
@@ -337,23 +339,86 @@ for name, kw, note in [("E1 처음부터 학습", dict(epochs=15), "사전학습
 # **조합.** 서로 다른 방식으로 틀리는 모델을 평균한다(42일차). E3의 시드 세 개 평균과, 거기에 TF-IDF를 더한 것을 비교한다.
 
 # %%
-pv = np.mean([predict(m, Xv) for m in final["E3 사전학습 + 전체 미세조정"]], 0)
-log_run("E4 E3 시드 3개 평균", [np.mean((pv > 0.5) == yv)], "앙상블")
-log_run("E5 E4 + TF-IDF 글자", [np.mean(((pv + base_char(Xv)) / 2 > 0.5) == yv)], "앙상블")
+def add_model(name, f, note):
+    """최종 후보로 등록하고 검증 정확도를 기록한다"""
+    MODELS[name] = f
+    log_run(name, [np.mean((f(Xv) > 0.5) == yv)], note)
+
+
+gpt3 = lambda X: np.mean([predict(m, X) for m in final["E3 사전학습 + 전체 미세조정"]], 0)
+add_model("E4 E3 시드 3개 평균", gpt3, "앙상블")
+add_model("E5 E4 + TF-IDF 글자", lambda X: (gpt3(X) + base_char(X)) / 2, "앙상블")
+
+# %% [markdown]
+# **중간 점검.** 여기서 멈추고 기록을 읽는다. E1과 E3의 차이는 사전학습의 효과이고, E3과 B3의 차이는 그것으로 충분했는지를 말해 준다. 기준선을 넘지 못했다면 왜 그런지 가설을 다시 세운다.
+#
+# **가설 2.** 사전학습이라는 방향은 맞지만 양이 부족했다. 리뷰 10만 개는 320만 자뿐이고 모델은 360만 개짜리다. 수십억 단어로 사전학습한 모델을 같은 레이블 2,000개로 미세조정하면 기준선을 넘을 것이다(46일차).
+
+# %%
+# Colab에는 transformers가 이미 설치되어 있다. 다른 환경이면 주석을 지우고 실행한다
+# !pip install -q transformers
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+BERT = "klue/bert-base"
+tok = AutoTokenizer.from_pretrained(BERT)
+AMP = dict(device_type=device.type, dtype=torch.float16 if device.type == "cuda" else torch.bfloat16)
+
+
+def bert_batch(texts):
+    return {k: v.to(device) for k, v in tok(texts, padding=True, truncation=True, max_length=96, return_tensors="pt").items()}
+
+
+@torch.no_grad()
+def bert_predict(model, X):
+    model.eval()
+    p = np.zeros(len(X))
+    for idx in length_batches(X, 128, None):
+        with torch.autocast(**AMP):
+            z = model(**bert_batch([X[i] for i in idx])).logits
+        p[idx] = z.float().softmax(-1)[:, 1].cpu().numpy()
+    return p
+
+
+def bert_finetune(seed, epochs=3, B=16, lr=3e-5):
+    torch.manual_seed(seed)
+    model, g = AutoModelForSequenceClassification.from_pretrained(BERT, num_labels=2).to(device), np.random.default_rng(seed)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    steps = epochs * -(-len(Xl) // B)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min((s + 1) / (0.1 * steps + 1), (steps - s) / (0.9 * steps)))
+    scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
+    for ep in range(epochs):
+        model.train()
+        for idx in length_batches(Xl, B, g):
+            with torch.autocast(**AMP):
+                loss = F.cross_entropy(model(**bert_batch([Xl[i] for i in idx])).logits, torch.tensor(yl[idx], device=device))
+            opt.zero_grad()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+    return model
+
+
+t0 = time.perf_counter()
+berts = [bert_finetune(s) for s in range(3)]
+log_run("E6 klue/bert-base 미세조정", [np.mean((bert_predict(m, Xv) > 0.5) == yv) for m in berts], "같은 레이블 2,000개", time.perf_counter() - t0)
+bert3 = lambda X: np.mean([bert_predict(m, X) for m in berts], 0)
+add_model("E7 E6 시드 3개 평균", bert3, "앙상블")
 print("\nexperiments.csv에", len(LOG), "개 실험을 기록했다")
 
 # %% [markdown]
 # ## 5. 최종 평가
 #
-# 검증 정확도가 가장 높은 설정 하나를 골라 평가 세트를 **한 번** 쓴다. 부트스트랩으로 신뢰구간을 구하고, 가장 좋은 베이스라인과의 차이가 우연인지 짝지은 순열 검정으로 확인한다.
+# 후보 중에서 검증 정확도가 가장 높은 하나를 골라 평가 세트를 **한 번** 쓴다. **기준선도 후보다.** 새 모델만 놓고 고르면 기준선보다 나쁜 모델을 내놓을 수 있다. 부트스트랩으로 신뢰구간을 구하고, 가장 좋은 기준선과의 차이가 우연인지 짝지은 순열 검정으로 확인한다.
 
 # %%
 Xt, yt = [t for t, _ in test], np.array([y for _, y in test])
-p_base = base_char(Xt)
-p_net = np.mean([predict(m, Xt) for m in final["E3 사전학습 + 전체 미세조정"]], 0)
-cand = {"E4 E3 시드 3개 평균": p_net, "E5 E4 + TF-IDF 글자": (p_net + p_base) / 2}
-best_name = max(cand, key=lambda n: next(r["검증 평균"] for r in LOG if r["실험"] == n))
-p_best = cand[best_name]
+val_acc = {r["실험"]: r["검증 평균"] for r in LOG}
+best_name = max(MODELS, key=val_acc.get)
+print("후보:", "  ".join(f"{n} {val_acc[n]:.4f}" for n in MODELS))
+p_base, p_best = base_char(Xt), MODELS[best_name](Xt)
 ok_best, ok_base = (p_best > 0.5) == yt, (p_base > 0.5) == yt
 g = np.random.default_rng(0)
 idx = g.integers(0, len(yt), (2000, len(yt)))
@@ -411,6 +476,5 @@ lines += [f"| {r['실험']} | {r['검증 평균']:.4f} ± {r['표준편차']:.4f
 lines += ["", f"선택한 모델 **{best_name}**의 평가 정확도는 {ok_best.mean():.4f}(95% 신뢰구간 {ci(ok_best)[0]:.4f}~{ci(ok_best)[1]:.4f}), 가장 좋은 베이스라인은 {ok_base.mean():.4f}다.",
           "", "## 해석 (직접 쓴다)", "", "- 무엇이 효과가 있었고 왜 그렇다고 보는가", "- 어떤 입력에서 실패하는가", "- 한계와 다음 단계"]
 open("report.md", "w", encoding="utf-8").write("\n".join(lines))
-torch.save({"model": final["E3 사전학습 + 전체 미세조정"][0].state_dict(), "itos": itos}, "capstone_model.pt")
 print("\n".join(lines))
 print("성공 기준 80%:", "달성" if ok_best.mean() >= 0.80 else "미달")
