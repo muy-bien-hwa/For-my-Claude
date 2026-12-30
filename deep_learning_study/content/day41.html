@@ -1,0 +1,168 @@
+<ul class="goals">
+  <li>인코더-디코더 구조로 입력과 출력의 길이가 다른 시퀀스 변환을 모델링할 수 있다.</li>
+  <li>고정 길이 문맥 벡터의 정보 병목 문제를 설명할 수 있다.</li>
+  <li>어텐션의 점수, 가중치, 문맥 벡터를 계산하고, 정렬로서의 의미를 해석할 수 있다.</li>
+  <li>교사 강요와 노출 편향, 탐욕적 디코딩과 빔 서치의 차이를 설명할 수 있다.</li>
+  <li>문자 단위 Seq2Seq로 날짜 형식 변환기를 만들고 어텐션 유무를 비교할 수 있다.</li>
+</ul>
+
+<h2 data-min="20" data-kind="concept">인코더-디코더</h2>
+<p>번역이나 요약처럼 입력과 출력이 모두 시퀀스이고 길이도 서로 다른 과제를 <dfn data-t="seq2seq">Seq2Seq</dfn>(sequence-to-sequence)라 한다. Sutskever 등(2014)과 Cho 등(2014)은 RNN 두 개로 이 문제를 풀었다.</p>
+<ul>
+  <li><dfn data-t="encoder">인코더</dfn>: 입력 시퀀스 $x_1, \dots, x_S$를 읽어 내부 표현을 만든다. 처음 제안된 구조에서는 마지막 은닉 상태 하나가 입력 전체의 요약(문맥 벡터)이다.</li>
+  <li><dfn data-t="decoder">디코더</dfn>: 문맥 벡터를 조건으로 받는 언어 모델(40일차)이다. &lt;bos&gt;에서 시작해 출력 토큰을 하나씩 만들고, &lt;eos&gt;를 내면 멈춘다.</li>
+</ul>
+<p>모델이 배우는 것은 입력이 주어졌을 때 출력 시퀀스의 확률이고, 언어 모델처럼 연쇄법칙으로 분해된다.</p>
+<p>$$p(y_1, \dots, y_T \mid x) = \prod_{t=1}^{T} p(y_t \mid y_1, \dots, y_{t-1}, x)$$</p>
+<p>입력 언어와 출력 언어의 어휘가 다르므로 임베딩과 출력층도 따로 둔다. 오늘의 실습에서 입력은 "2024년 3월 5일", "Tuesday, March 5, 2024"처럼 여러 형식의 날짜이고, 출력은 "2024-03-05"다. 입력 문자 사전과 출력 문자 사전(숫자, "-", &lt;bos&gt;, &lt;eos&gt;)이 다르다.</p>
+
+<h2 data-min="15" data-kind="concept">정보 병목</h2>
+<p>문맥 벡터가 고정 길이 벡터 하나라면, 입력이 길어져도 그 안에 모든 정보를 담아야 한다. 이것을 <dfn data-t="bottleneck-info">정보 병목</dfn>이라 한다. Cho 등(2014)은 이 구조의 번역 품질이 문장이 길어질수록 크게 떨어진다는 것을 보였다. Sutskever 등은 입력 문장을 거꾸로 넣으면 성능이 오른다고 보고했는데, 첫 출력 단어와 관련된 첫 입력 단어가 인코더의 끝, 즉 디코더와 가까운 곳에 오기 때문이다. 둘 다 "멀리 떨어진 정보를 한 벡터에 실어 나르기 어렵다"는 같은 문제를 가리킨다.</p>
+<p>사람이 번역할 때는 원문 전체를 외운 뒤 한꺼번에 쓰지 않는다. 지금 쓰는 단어에 해당하는 원문의 부분을 다시 보며 쓴다. 디코더도 출력마다 입력의 필요한 부분을 다시 볼 수 있게 하자는 것이 어텐션이다.</p>
+
+<h2 data-min="30" data-kind="concept">어텐션</h2>
+<p><dfn data-t="attention">어텐션</dfn>(Bahdanau et al., 2015)은 인코더의 마지막 상태 하나 대신 모든 시점의 상태 $h_1, \dots, h_S$를 남겨 두고, 디코더가 출력할 때마다 이 중 어디를 볼지 가중치로 정한다. 디코더 시점 $t$에서:</p>
+<ol class="steps">
+  <li><b>점수.</b> 직전 디코더 상태 $s_{t-1}$과 각 인코더 상태 $h_j$가 얼마나 관련 있는지 점수를 매긴다. Bahdanau의 덧셈 방식은 작은 신경망 $e_{tj} = v^\top \tanh(W_q s_{t-1} + W_k h_j)$이고, 점곱 방식(Luong et al., 2015)은 $e_{tj} = s_{t-1}^\top W h_j$다.</li>
+  <li><b>가중치.</b> 점수를 소프트맥스로 정규화한다: $\alpha_{tj} = \exp(e_{tj}) / \sum_{k} \exp(e_{tk})$. 합이 1인 분포다. 패딩 위치는 점수를 $-\infty$로 바꿔 가중치를 0으로 만든다(38일차의 마스크).</li>
+  <li><b>문맥 벡터.</b> 인코더 상태의 가중 평균 $c_t = \sum_j \alpha_{tj} h_j$를 만든다.</li>
+  <li><b>디코딩.</b> $c_t$를 이전 출력의 임베딩과 함께 디코더에 넣어 상태 $s_t$를 갱신하고, $[s_t, c_t]$로 다음 토큰의 점수를 낸다.</li>
+</ol>
+<div class="box ex" data-title="어텐션 손으로 계산하기"><p>인코더 상태가 $h_1 = (1, 0)$, $h_2 = (0, 1)$, $h_3 = (1, 1)$이고, 어느 디코더 시점의 점수가 $e = (2, 0, 1)$이었다.</p>
+<p>$$\alpha = \mathrm{softmax}(2, 0, 1) = \frac{(e^2, e^0, e^1)}{e^2 + e^0 + e^1} = \frac{(7.389, 1, 2.718)}{11.107} = (0.665, 0.090, 0.245)$$</p>
+<p>$$c = 0.665\,(1, 0) + 0.090\,(0, 1) + 0.245\,(1, 1) = (0.910, 0.335)$$</p>
+<p>문맥 벡터가 점수가 가장 큰 $h_1$ 쪽으로 끌려간다. 점수 차이가 커질수록 가중치가 한 위치에 몰려 "그 위치를 꺼내 오는" 동작에 가까워진다.</p></div>
+<figure class="fig">
+<svg viewBox="0 0 640 272" width="640" role="img" aria-label="어텐션: 디코더 상태로 인코더 상태마다 점수를 매기고 가중 평균으로 문맥 벡터를 만든다">
+  <g font-size="12">
+  <text x="190" y="262" text-anchor="middle" class="s-tx" font-size="12.5">3</text>
+  <path d="M190 250 V235" class="s-mu" stroke-width="1.1"/><polygon points="190,227 185.5,235 194.5,235" class="s-txm"/>
+  <rect x="170" y="201" width="40" height="26" rx="5" class="s-f2" stroke-width="1"/>
+  <text x="190" y="218" text-anchor="middle" class="s-tx" font-size="11.5">h<tspan dy="3" font-size="9">1</tspan></text>
+  <rect x="178" y="139.3" width="24" height="32.7" class="s-acs" stroke-width="1"/>
+  <text x="190" y="186" text-anchor="middle" class="s-txa" font-size="11">0.71</text>
+  <path d="M190 201 L190 192" class="s-mu" stroke-width="1"/>
+  <path d="M190 137.3 L382 68" class="s-ac" stroke-width="4.15" opacity="0.78"/>
+  <text x="252" y="262" text-anchor="middle" class="s-tx" font-size="12.5">월</text>
+  <path d="M252 250 V235" class="s-mu" stroke-width="1.1"/><polygon points="252,227 247.5,235 256.5,235" class="s-txm"/>
+  <rect x="232" y="201" width="40" height="26" rx="5" class="s-f2" stroke-width="1"/>
+  <text x="252" y="218" text-anchor="middle" class="s-tx" font-size="11.5">h<tspan dy="3" font-size="9">2</tspan></text>
+  <rect x="240" y="166.0" width="24" height="6.0" class="s-acs" stroke-width="1"/>
+  <text x="252" y="186" text-anchor="middle" class="s-txa" font-size="11">0.13</text>
+  <path d="M252 201 L252 192" class="s-mu" stroke-width="1"/>
+  <path d="M252 164.0 L382 68" class="s-ac" stroke-width="1.25" opacity="0.35"/>
+  <text x="314" y="262" text-anchor="middle" class="s-tx" font-size="12.5">␣</text>
+  <path d="M314 250 V235" class="s-mu" stroke-width="1.1"/><polygon points="314,227 309.5,235 318.5,235" class="s-txm"/>
+  <rect x="294" y="201" width="40" height="26" rx="5" class="s-f2" stroke-width="1"/>
+  <text x="314" y="218" text-anchor="middle" class="s-tx" font-size="11.5">h<tspan dy="3" font-size="9">3</tspan></text>
+  <rect x="302" y="170.6" width="24" height="1.4" class="s-acs" stroke-width="1"/>
+  <text x="314" y="186" text-anchor="middle" class="s-txa" font-size="11">0.03</text>
+  <path d="M314 201 L314 192" class="s-mu" stroke-width="1"/>
+  <path d="M314 168.6 L382 68" class="s-ac" stroke-width="0.75" opacity="0.27"/>
+  <text x="376" y="262" text-anchor="middle" class="s-tx" font-size="12.5">5</text>
+  <path d="M376 250 V235" class="s-mu" stroke-width="1.1"/><polygon points="376,227 371.5,235 380.5,235" class="s-txm"/>
+  <rect x="356" y="201" width="40" height="26" rx="5" class="s-f2" stroke-width="1"/>
+  <text x="376" y="218" text-anchor="middle" class="s-tx" font-size="11.5">h<tspan dy="3" font-size="9">4</tspan></text>
+  <rect x="364" y="167.9" width="24" height="4.1" class="s-acs" stroke-width="1"/>
+  <text x="376" y="186" text-anchor="middle" class="s-txa" font-size="11">0.09</text>
+  <path d="M376 201 L376 192" class="s-mu" stroke-width="1"/>
+  <path d="M376 165.9 L382 68" class="s-ac" stroke-width="1.05" opacity="0.32"/>
+  <text x="438" y="262" text-anchor="middle" class="s-tx" font-size="12.5">일</text>
+  <path d="M438 250 V235" class="s-mu" stroke-width="1.1"/><polygon points="438,227 433.5,235 442.5,235" class="s-txm"/>
+  <rect x="418" y="201" width="40" height="26" rx="5" class="s-f2" stroke-width="1"/>
+  <text x="438" y="218" text-anchor="middle" class="s-tx" font-size="11.5">h<tspan dy="3" font-size="9">5</tspan></text>
+  <rect x="426" y="170.2" width="24" height="1.8" class="s-acs" stroke-width="1"/>
+  <text x="438" y="186" text-anchor="middle" class="s-txa" font-size="11">0.04</text>
+  <path d="M438 201 L438 192" class="s-mu" stroke-width="1"/>
+  <path d="M438 168.2 L382 68" class="s-ac" stroke-width="0.80" opacity="0.28"/>
+  <text x="156" y="218" text-anchor="end" class="s-txm" font-size="11">인코더 상태</text>
+  <rect x="20" y="92" width="92" height="30" rx="5" class="s-acs" stroke-width="1.2"/>
+  <text x="66" y="112" text-anchor="middle" class="s-tx" font-size="12">s<tspan dy="3" font-size="9">t−1</tspan></text>
+  <text x="66" y="84" text-anchor="middle" class="s-txm" font-size="11">디코더 상태(질의)</text>
+  <path d="M66 122 V156 H156" class="s-mu" stroke-width="1.2" fill="none" stroke-dasharray="4 3"/><polygon points="164,156 156,151.5 156,160.5" class="s-txm"/>
+  <text x="66" y="178" text-anchor="middle" class="s-txm" font-size="11">점수 → 소프트맥스 → α</text>
+  <text x="66" y="194" text-anchor="middle" class="s-txm" font-size="11">e = v·tanh(W s + W h)</text>
+  <rect x="344" y="38" width="76" height="30" rx="5" class="s-acs" stroke-width="1.4"/>
+  <text x="382" y="58" text-anchor="middle" class="s-tx" font-weight="600">c<tspan dy="3" font-size="9">t</tspan><tspan dy="-3"> = Σ α h</tspan></text>
+  <text x="382" y="30" text-anchor="middle" class="s-txm" font-size="11">문맥 벡터</text>
+  <path d="M420 52 H516" class="s-mu" stroke-width="1.4"/><polygon points="524,52 516,47.5 516,56.5" class="s-txm"/>
+  <rect x="528" y="36" width="72" height="34" rx="6" class="s-f2" stroke-width="1.2"/>
+  <text x="564" y="57" text-anchor="middle" class="s-tx" font-size="11.5">디코더</text>
+  <path d="M564 104 V78" class="s-mu" stroke-width="1.2"/><polygon points="564,70 559.5,78 568.5,78" class="s-txm"/>
+  <text x="564" y="118" text-anchor="middle" class="s-txm" font-size="11">이전 출력 "0"</text>
+  <path d="M600 52 H618" class="s-mu" stroke-width="1.4"/><polygon points="626,52 618,47.5 618,56.5" class="s-txm"/>
+  <text x="632" y="57" class="s-tx" font-weight="700">3</text>
+  </g>
+</svg>
+<figcaption>"3월 5일"을 "…-03-05"로 바꾸는 중 월의 둘째 자리 "3"을 낼 때의 어텐션. 디코더 상태로 인코더 상태마다 점수를 매기고, 소프트맥스 가중치(막대)로 가중 평균한 문맥 벡터를 디코더에 넣는다. 선의 굵기가 가중치다. 그림의 가중치 값은 설명을 위한 예시다.</figcaption>
+</figure>
+<p>어텐션의 장점은 세 가지다. 첫째, 디코더가 입력의 어느 위치에든 한 단계로 접근하므로 정보 병목이 사라지고 긴 입력에서도 성능이 유지된다. 둘째, 기울기가 어텐션을 거쳐 해당 입력 위치로 곧바로 흐르므로 학습이 쉬워진다. 셋째, 가중치 $\alpha_{tj}$를 그리면 출력의 각 토큰이 입력의 어디에 대응하는지 보인다. 번역에서는 단어 정렬이, 날짜 변환에서는 "연도 숫자를 쓸 때 연도 부분을 본다" 같은 대응이 학습된다.</p>
+<div class="viz-mount" data-viz="alignment"></div>
+<p>43일차의 용어로 바꾸면 $s_{t-1}$은 질의(Query), $h_j$는 키(Key)이자 값(Value)이다. 트랜스포머는 이 생각을 밀고 나가 RNN 없이 어텐션만으로 시퀀스를 처리한다.</p>
+
+<h2 data-min="15" data-kind="concept">교사 강요와 노출 편향</h2>
+<p>디코더를 학습할 때 시점 $t$의 입력으로 무엇을 넣을까. 모델의 직전 예측을 넣으면 학습 초기에는 예측이 엉망이라 그다음 입력도 엉망이 되어 학습이 느리다. 그래서 정답 시퀀스를 한 칸 밀어 넣는다. 이것을 <dfn data-t="teacher-forcing">교사 강요</dfn>라 한다. 40일차의 언어 모델 학습도 같은 방식이다. 모든 시점의 입력을 미리 알므로 계산도 간단하다.</p>
+<p>문제는 추론할 때는 정답이 없어 모델 자신의 예측을 넣어야 한다는 점이다. 학습 때 한 번도 보지 못한 "자기 실수가 섞인 입력"을 받으면 오류가 다음 출력으로 이어지고 쌓인다. 이 차이를 노출 편향이라 한다. 학습 중 일정 확률로 정답 대신 모델의 예측을 넣는 계획 샘플링(Bengio et al., 2015)이 한 가지 대책이다. 실제로는 데이터와 모델이 충분하면 교사 강요만으로도 잘 동작하는 경우가 많다.</p>
+
+<h2 data-min="20" data-kind="concept">디코딩: 탐욕적 디코딩과 빔 서치</h2>
+<p>추론에서 찾고 싶은 것은 전체 확률 $\prod_t p(y_t \mid y_{&lt;t}, x)$가 가장 큰 출력 시퀀스다. 가능한 시퀀스는 $|V|^T$개라 전부 볼 수 없다. 탐욕적 디코딩은 매 단계 가장 확률이 큰 토큰을 고르지만, 지금 가장 좋은 선택이 끝까지 가장 좋다는 보장은 없다.</p>
+<p><dfn data-t="beam-search">빔 서치</dfn>는 매 단계 누적 로그 확률이 가장 큰 후보 시퀀스 $k$개(빔 크기)를 유지한다. 각 후보를 다음 토큰으로 넓힌 $k \times |V|$개 중에서 다시 상위 $k$개를 남기고, &lt;eos&gt;로 끝난 후보는 그대로 둔다. $k = 1$이면 탐욕적 디코딩이다.</p>
+<div class="box ex" data-title="탐욕적 디코딩이 놓치는 답"><p>토큰이 A, B, &lt;eos&gt; 셋뿐이다. 첫 단계 확률이 A 0.5, B 0.4, &lt;eos&gt; 0.1이고, A 다음은 A 0.3, B 0.3, &lt;eos&gt; 0.4, B 다음은 &lt;eos&gt; 0.9라 하자.</p>
+<ul>
+  <li>탐욕적: A(0.5) → &lt;eos&gt;(0.4). 전체 확률 $0.5 \times 0.4 = 0.20$.</li>
+  <li>빔($k = 2$): 첫 단계에 A(0.5), B(0.4)를 남긴다. 다음 단계에 A→&lt;eos&gt; 0.20, A→A 0.15, A→B 0.15, B→&lt;eos&gt; $0.4 \times 0.9 = 0.36$. 가장 좋은 답은 "B &lt;eos&gt;"(0.36)다.</li>
+</ul>
+<p>첫 단계에서 2등이던 B가 전체로는 1등이다. 빔 서치는 이런 경우를 잡는다.</p></div>
+<p>로그 확률을 더하기만 하면 짧은 시퀀스가 유리하므로(곱할수록 작아진다) 길이로 나눠 정규화하기도 한다. 번역에서는 빔 크기 4~10이 흔하다. 반대로 대화나 이야기 생성처럼 다양성이 중요한 과제에서는 빔 서치가 무난하고 반복적인 문장을 만들어, 40일차의 샘플링을 쓴다.</p>
+
+<h2 data-min="15" data-kind="practice">구현의 뼈대</h2>
+<p>노트북의 모델은 인코더(문자 임베딩 32 → 양방향 GRU 64)와 디코더(GRU 셀 128)로 이루어진다. 디코더의 한 단계는 다음과 같다.</p>
+<pre><code class="language-python">def step(self, y_prev, st):
+    if self.attention:
+        e = self.v(torch.tanh(st["keys"] + self.W_q(st["s"])[:, None])).squeeze(-1)   # (B, S) 점수
+        e = e.masked_fill(~st["mask"], float("-inf"))                               # 패딩 가리기
+        a = torch.softmax(e, dim=1)                                                 # (B, S) 가중치
+        ctx = (a[..., None] * st["h"]).sum(1)                                       # (B, 2H) 문맥 벡터
+    else:
+        a, ctx = None, st["last"]                                                   # 인코더의 마지막 상태
+    s = self.cell(torch.cat([self.emb(y_prev), ctx], dim=1), st["s"])
+    return self.out(torch.cat([s, ctx], dim=1)), dict(st, s=s), a</code></pre>
+<p>키 $W_k h_j$는 디코더 시점마다 같으므로 인코딩 직후 한 번만 계산해 <code>st["keys"]</code>에 둔다. 학습은 교사 강요로 출력 11글자(날짜 10글자 + &lt;eos&gt;)의 교차 엔트로피를 평균하고, 평가는 탐욕적 디코딩으로 만든 10글자가 모두 맞은 비율(완전 일치 정확도)로 잰다.</p>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>Seq2Seq: 인코더가 입력을 표현으로, 디코더(조건부 언어 모델)가 출력을 하나씩. $p(y \mid x) = \prod_t p(y_t \mid y_{&lt;t}, x)$.</li>
+  <li>고정 길이 문맥 벡터 하나는 정보 병목이 되어 긴 입력에서 성능이 떨어진다.</li>
+  <li>어텐션: 점수 $e_{tj}$ → 소프트맥스 가중치 $\alpha_{tj}$ → 문맥 $c_t = \sum_j \alpha_{tj} h_j$. 출력마다 입력의 필요한 곳을 본다.</li>
+  <li>교사 강요는 학습을 쉽게 하지만 추론과의 차이(노출 편향)를 만든다.</li>
+  <li>빔 서치는 상위 $k$개 후보를 유지해 탐욕적 디코딩이 놓치는 확률 높은 출력을 찾는다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"Seq2Seq의 디코더를 가장 잘 설명한 것은?","o":["입력을 분류하는 모델","입력을 조건으로 받는 언어 모델","인코더의 복사본","어텐션 그 자체"],"a":1,"e":"p(y_t | y_<t, x)를 예측하며 출력 토큰을 하나씩 만든다."},
+ {"q":"어텐션 없는 Seq2Seq에서 입력이 길수록 성능이 떨어지는 주된 이유는?","o":["어휘가 커져서","입력 전체를 고정 길이 벡터 하나에 담아야 해서","디코더가 짧아서","교사 강요 때문에"],"a":1,"e":"정보 병목."},
+ {"q":"어텐션 가중치 α_t의 성질로 옳은 것은?","o":["합이 1이고 0 이상이다","항상 하나만 1이다","음수일 수 있다","길이가 출력 어휘 크기다"],"a":0,"e":"소프트맥스 출력이므로 입력 위치에 대한 분포다."},
+ {"q":"점수가 (0, 0, 0)이면 문맥 벡터는?","o":["0 벡터","h_1","인코더 상태들의 단순 평균","h_S"],"a":2,"e":"가중치가 모두 1/3이다."},
+ {"q":"교사 강요란?","o":["학습 때 디코더 입력으로 정답을 한 칸 밀어 넣는 것","추론 때 정답을 넣는 것","인코더를 고정하는 것","학습률을 줄이는 것"],"a":0,"e":"추론 때는 정답이 없어 모델 자신의 예측을 넣는다(노출 편향의 원인)."},
+ {"q":"빔 크기 k = 1인 빔 서치는?","o":["무작위 샘플링","탐욕적 디코딩","top-k 샘플링","전수 탐색"],"a":1,"e":"매 단계 하나만 남긴다."},
+ {"q":"패딩된 입력에서 어텐션 점수를 −∞로 가리는 이유는?","o":["속도","패딩 위치에 가중치가 가지 않게 하려고","기울기 폭발 방지","출력 길이를 맞추려고"],"a":1,"e":"소프트맥스 뒤 가중치가 정확히 0이 된다."},
+ {"q":"Bahdanau 어텐션을 Query·Key·Value로 보면 Query는?","o":["인코더 상태 h_j","디코더의 직전 상태 s_{t−1}","문맥 벡터 c_t","출력 토큰"],"a":1,"e":"키와 값은 인코더 상태 h_j다(43일차)."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>인코더 상태가 $h_1 = (2, 0)$, $h_2 = (0, 2)$이고 점곱 점수 $e_j = q^\top h_j$를 쓴다. $q = (1, 0)$일 때와 $q = (3, 0)$일 때의 가중치와 문맥 벡터를 구하고 차이를 설명하라.
+    <details class="sol"><summary>풀이</summary><p>$q = (1, 0)$: 점수 (2, 0), $\alpha = (0.881, 0.119)$, $c = (1.762, 0.238)$. $q = (3, 0)$: 점수 (6, 0), $\alpha = (0.9975, 0.0025)$, $c = (1.995, 0.005)$. 질의의 크기가 커지면 점수 차이가 커져 가중치가 한 위치에 몰린다. 43일차에 점곱을 $\sqrt{d}$로 나누는 이유가 여기에 있다.</p></details></li>
+  <li>출력 길이 $T$, 빔 크기 $k$, 어휘 $|V|$일 때 빔 서치가 평가하는 후보의 수를 탐욕적 디코딩, 전수 탐색과 비교하라.
+    <details class="sol"><summary>풀이</summary><p>탐욕적: 단계마다 $|V|$개, 전체 $T|V|$. 빔: 단계마다 $k|V|$개, 전체 $kT|V|$. 전수 탐색: $|V|^T$. 빔 서치는 탐욕적 디코딩의 $k$배 비용으로 탐색 범위를 넓힌다.</p></details></li>
+  <li>날짜 변환에서 입력 "Tuesday, March 5, 2024"의 "Tuesday"는 출력에 아무 정보도 주지 않는다. 학습이 잘된 어텐션 모델은 이 부분에 어떤 가중치를 줄 것으로 예상하는가? 미니 프로젝트의 그림으로 확인하라.
+    <details class="sol"><summary>풀이</summary><p>요일은 날짜로부터 정해지는 중복 정보라 출력에 필요 없으므로 가중치가 거의 가지 않을 것으로 예상한다. 미니 프로젝트 5단계의 그림에서 요일 부분의 열이 거의 비어 있는지 확인한다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 날짜 형식 변환기</h2>
+<section class="project" data-title="여러 형식의 날짜를 ISO 형식(YYYY-MM-DD)으로 바꾸는 문자 단위 Seq2Seq를 만들고 어텐션 유무, 디코딩 방법을 비교하기" data-min="45">
+<p class="lead">"2024년 3월 5일 화요일", "March 5, 2024", "24.03.05" 등 여덟 가지 형식의 날짜를 "2024-03-05"로 바꾸는 모델을 만든다. 인코더의 마지막 상태만 쓰는 모델과 어텐션 모델을 같은 조건으로 학습해 비교하고, 어텐션 가중치를 그려 모델이 무엇을 보는지 확인한다.</p>
+<p><a class="colab" data-nb="d41_seq2seq_attention.ipynb">Colab에서 노트북 열기</a></p>
+{{PROJECT}}
+</section>

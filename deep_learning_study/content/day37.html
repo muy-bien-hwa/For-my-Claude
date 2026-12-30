@@ -1,0 +1,297 @@
+<ul class="goals">
+  <li>기본 RNN의 기울기 소실이 곱셈 갱신에서 생긴다는 점과, 게이트와 덧셈 갱신이 이를 완화하는 원리를 설명할 수 있다.</li>
+  <li>LSTM의 입력·망각·출력 게이트와 셀 상태의 갱신식을 쓰고 각 게이트의 역할을 설명할 수 있다.</li>
+  <li>GRU의 갱신·리셋 게이트를 설명하고 LSTM과 구조, 파라미터 수를 비교할 수 있다.</li>
+  <li>PyTorch의 <code>nn.LSTM</code>, <code>nn.GRU</code>의 입출력 형상을 다루고 다층·양방향 구성을 쓸 수 있다.</li>
+  <li>장기 기억 과제로 RNN, GRU, LSTM을 비교하고 게이트 편향 초기화의 효과를 실험으로 확인할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">게이트라는 아이디어</h2>
+<p>36일차에 본 것처럼 기본 RNN의 은닉 상태는 매 시점 $h_t = \tanh(x_tW_x + h_{t-1}W_h + b)$로 통째로 다시 계산된다. 먼 과거의 영향은 $\partial h_t / \partial h_{t-1} = \mathrm{diag}(1 - h_t^2)\,W_h$를 수십 번 곱한 값이라, 이 곱은 대개 0으로 사라지거나 발산한다. 문제의 뿌리는 "기억을 유지하는 일"과 "새 입력을 반영하는 일"을 같은 행렬 곱 하나가 동시에 한다는 데 있다.</p>
+<p>해결책은 기억을 따로 두는 것이다. 기억 벡터 $c$는 기본적으로 그대로 다음 시점으로 복사하고, 필요할 때만 덧셈으로 고친다. 무엇을 지우고 무엇을 쓸지는 <dfn data-t="gate">게이트</dfn>가 정한다. 게이트는 시그모이드 출력(0~1)의 벡터로, 다른 벡터에 원소별로 곱해져 정보가 통과하는 비율을 정한다. 0이면 막고 1이면 그대로 통과시킨다. 게이트 값 자체도 현재 입력과 이전 은닉 상태로 계산되므로, 언제 열고 닫을지를 학습한다.</p>
+<div class="box ex" data-title="숫자 하나짜리 기억"><p>기억 $c_t = f \cdot c_{t-1} + i \cdot g$에서 망각 게이트 $f$와 입력 게이트 $i$가 기억을 어떻게 다루는지 본다. 이전 기억 $c_{t-1} = 0.8$, 새로 쓸 값 $g = -0.5$라 하자.</p>
+<table>
+  <thead><tr><th>$f$</th><th>$i$</th><th>$c_t$</th><th>의미</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>0</td><td>0.8</td><td>그대로 유지(복사)</td></tr>
+    <tr><td>0</td><td>1</td><td>−0.5</td><td>지우고 새로 쓰기</td></tr>
+    <tr><td>1</td><td>1</td><td>0.3</td><td>유지하면서 더하기(누적)</td></tr>
+    <tr><td>0.5</td><td>0</td><td>0.4</td><td>절반만 남기기</td></tr>
+  </tbody>
+</table>
+<p>$f = 1, i = 0$이면 기억이 한 글자도 바뀌지 않고 몇 시점이든 전해진다. 이 경로로는 기울기도 $\partial c_t / \partial c_{t-1} = f = 1$이라 줄지 않는다.</p></div>
+
+<h2 data-min="30" data-kind="concept">LSTM</h2>
+<p><dfn data-t="lstm">LSTM</dfn>(long short-term memory, Hochreiter &amp; Schmidhuber, 1997)은 은닉 상태 $h_t$ 말고 기억을 위한 <dfn data-t="cell-state">셀 상태</dfn> $c_t$를 따로 둔다. 매 시점 현재 입력 $x_t$와 이전 은닉 상태 $h_{t-1}$로 게이트 세 개와 후보 값 하나를 계산한다. 네 개 모두 $x_tW_x + h_{t-1}W_h + b$ 꼴의 선형층이고 활성화 함수만 다르다.</p>
+<p>$$\begin{aligned} i_t &amp;= \sigma(x_tW_{xi} + h_{t-1}W_{hi} + b_i) &amp;&amp;\text{입력 게이트: 새 내용을 얼마나 쓸까}\\ f_t &amp;= \sigma(x_tW_{xf} + h_{t-1}W_{hf} + b_f) &amp;&amp;\text{망각 게이트: 이전 기억을 얼마나 남길까}\\ g_t &amp;= \tanh(x_tW_{xg} + h_{t-1}W_{hg} + b_g) &amp;&amp;\text{후보 값: 무엇을 쓸까}\\ o_t &amp;= \sigma(x_tW_{xo} + h_{t-1}W_{ho} + b_o) &amp;&amp;\text{출력 게이트: 기억을 얼마나 내보낼까}\\ c_t &amp;= f_t \odot c_{t-1} + i_t \odot g_t\\ h_t &amp;= o_t \odot \tanh(c_t) \end{aligned}$$</p>
+<p>$\sigma$는 시그모이드, $\odot$는 원소별 곱이다. 은닉 크기가 $H$이면 여섯 벡터가 모두 길이 $H$이고, 유닛마다 자기 게이트를 따로 가진다. 처음 제안된 LSTM에는 망각 게이트가 없었다($f_t = 1$로 고정). 망각 게이트는 Gers 등(2000)이 더했고, 지금 LSTM이라 하면 이 형태를 뜻한다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 286" width="640" role="img" aria-label="LSTM 셀의 구조: 위쪽의 셀 상태 길, 네 개의 게이트 층, 출력">
+  <g font-size="12">
+  <path d="M56 54 H582" class="s-ac" stroke-width="3"/>
+  <polygon points="594,54 586,49.5 586,58.5" class="s-txa"/>
+  <text x="20" y="58" class="s-tx" font-weight="600">c<tspan dy="4" font-size="9">t−1</tspan></text>
+  <text x="602" y="58" class="s-tx" font-weight="600">c<tspan dy="4" font-size="9">t</tspan></text>
+  <text x="420" y="40" text-anchor="middle" class="s-txa" font-size="11.5">셀 상태: 원소별 곱과 덧셈만 지난다</text>
+  <path d="M56 236 H470" class="s-mu" stroke-width="1.6"/>
+  <text x="20" y="240" class="s-tx" font-weight="600">h<tspan dy="4" font-size="9">t−1</tspan></text>
+  <path d="M120 276 V236" class="s-mu" stroke-width="1.6"/>
+  <text x="128" y="276" class="s-tx" font-weight="600">x<tspan dy="4" font-size="9">t</tspan></text>
+  <circle cx="120" cy="236" r="3" class="s-txm"/>
+  <path d="M190 236 V185" class="s-mu" stroke-width="1.4"/>
+  <rect x="160" y="151" width="60" height="34" rx="5" class="s-acs" stroke-width="1.2"/>
+  <text x="190" y="173" text-anchor="middle" class="s-tx" font-weight="600">σ</text>
+  <text x="196" y="204" class="s-txm" font-size="11">망각 f</text>
+  <path d="M290 236 V185" class="s-mu" stroke-width="1.4"/>
+  <rect x="260" y="151" width="60" height="34" rx="5" class="s-acs" stroke-width="1.2"/>
+  <text x="290" y="173" text-anchor="middle" class="s-tx" font-weight="600">σ</text>
+  <text x="296" y="204" class="s-txm" font-size="11">입력 i</text>
+  <path d="M370 236 V185" class="s-mu" stroke-width="1.4"/>
+  <rect x="340" y="151" width="60" height="34" rx="5" class="s-acs" stroke-width="1.2"/>
+  <text x="370" y="173" text-anchor="middle" class="s-tx" font-weight="600">tanh</text>
+  <text x="376" y="204" class="s-txm" font-size="11">후보 g</text>
+  <path d="M470 236 V185" class="s-mu" stroke-width="1.4"/>
+  <rect x="440" y="151" width="60" height="34" rx="5" class="s-acs" stroke-width="1.2"/>
+  <text x="470" y="173" text-anchor="middle" class="s-tx" font-weight="600">σ</text>
+  <text x="476" y="204" class="s-txm" font-size="11">출력 o</text>
+  <path d="M190 151 V73" class="s-mu" stroke-width="1.4"/><polygon points="190,65 185.5,73 194.5,73" class="s-txm"/>
+  <circle cx="190" cy="54" r="11" class="s-bg" stroke-width="1.4"/><text x="190" y="58.5" text-anchor="middle" class="s-tx" font-weight="700" font-size="14">×</text>
+  <path d="M290 151 V112 H311" class="s-mu" stroke-width="1.4" fill="none"/><polygon points="319,112 311,107.5 311,116.5" class="s-txm"/>
+  <path d="M370 151 V112 H349" class="s-mu" stroke-width="1.4" fill="none"/><polygon points="341,112 349,107.5 349,116.5" class="s-txm"/>
+  <circle cx="330" cy="112" r="11" class="s-bg" stroke-width="1.4"/><text x="330" y="116.5" text-anchor="middle" class="s-tx" font-weight="700" font-size="14">×</text>
+  <path d="M330 101 V73" class="s-mu" stroke-width="1.4"/><polygon points="330,65 325.5,73 334.5,73" class="s-txm"/>
+  <circle cx="330" cy="54" r="11" class="s-bg" stroke-width="1.4"/><text x="330" y="58.5" text-anchor="middle" class="s-tx" font-weight="700" font-size="14">+</text>
+  <text x="346" y="94" class="s-txm" font-size="11">i ⊙ g</text>
+  <path d="M540 54 V93" class="s-mu" stroke-width="1.4"/>
+  <rect x="518" y="93" width="44" height="22" rx="11" class="s-bg" stroke-width="1.2"/><text x="540" y="108" text-anchor="middle" class="s-tx" font-size="11">tanh</text>
+  <path d="M540 115 V149" class="s-mu" stroke-width="1.4"/><polygon points="540,157 535.5,149 544.5,149" class="s-txm"/>
+  <path d="M500 168 H521" class="s-mu" stroke-width="1.4"/><polygon points="529,168 521,163.5 521,172.5" class="s-txm"/>
+  <circle cx="540" cy="168" r="11" class="s-bg" stroke-width="1.4"/><text x="540" y="172.5" text-anchor="middle" class="s-tx" font-weight="700" font-size="14">×</text>
+  <path d="M551 168 H590" class="s-ln" stroke-width="2"/><polygon points="598,168 590,163.5 590,172.5" class="s-tx"/>
+  <text x="602" y="172" class="s-tx" font-weight="600">h<tspan dy="4" font-size="9">t</tspan></text>
+  <path d="M570 168 V256" class="s-mu" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="562" y="258" text-anchor="end" class="s-txm" font-size="11">다음 시점의 입력으로</text>
+  </g>
+</svg>
+<figcaption>LSTM 셀. 아래의 네 상자는 $[h_{t-1}, x_t]$를 입력받는 선형층이고, 상자 안은 활성화 함수다. 위쪽 길에서 셀 상태는 망각 게이트와 곱해지고(×) 새 내용 $i \odot g$가 더해진다(+). 출력 $h_t$는 셀 상태를 tanh에 통과시킨 뒤 출력 게이트와 곱한 값이다.</figcaption>
+</figure>
+<p>셀 상태를 따라가는 위쪽 길에는 원소별 곱($f_t$)과 덧셈($i_t \odot g_t$)만 있다. 행렬 곱도 tanh도 없다. 그래서 셀 상태를 직접 잇는 경로의 기울기는</p>
+<p>$$\frac{\partial c_t}{\partial c_{t-1}} = \mathrm{diag}(f_t), \qquad \frac{\partial c_T}{\partial c_t} \approx \prod_{s=t+1}^{T} \mathrm{diag}(f_s)$$</p>
+<p>이다(게이트가 $h_{t-1}$을 거쳐 $c_{t-1}$에 의존하는 간접 경로는 뺐다). 기본 RNN에서는 $W_h$와 tanh의 미분이 매번 곱해지지만, LSTM의 셀 상태에서는 망각 게이트 값만 곱해진다. 망각 게이트가 1에 가까우면 정보와 기울기가 먼 시점까지 전해지고, 0에 가까우면 의도적으로 지운다. <dfn data-t="forget-gate">망각 게이트</dfn>가 기억의 수명을 정하는 셈이다.</p>
+<div class="box ex" data-title="50시점 뒤에 남는 비율"><p>망각 게이트가 50시점 동안 일정하다면 첫 기억은 $f^{50}$배로 줄어든다.</p>
+<table>
+  <thead><tr><th>$f$</th><th>0.5</th><th>0.9</th><th>0.99</th><th>0.999</th></tr></thead>
+  <tbody><tr><td>$f^{50}$</td><td>$8.9 \times 10^{-16}$</td><td>0.0052</td><td>0.61</td><td>0.95</td></tr></tbody>
+</table>
+<p>망각 게이트의 편향이 0이면 처음에는 $f = \sigma(0) = 0.5$ 근처라 첫 줄에 해당한다. 기억을 오래 지키려면 학습이 $f$를 1 가까이로 올려야 한다. 이 점이 미니 프로젝트의 핵심이 된다.</p></div>
+<div class="viz-mount" data-viz="lstm-gates"></div>
+<p>출력 게이트는 기억 중 지금 필요한 부분만 은닉 상태로 내보낸다. 셀 상태에 정보를 담아 둔 채 당장은 출력에 드러내지 않을 수 있으므로 "기억하기"와 "말하기"가 분리된다. 은닉 상태 $h_t$는 다음 시점의 게이트 계산과 그 시점의 출력(분류기 등)에 쓰인다.</p>
+
+<h2 data-min="15" data-kind="practice">PyTorch의 LSTM 셀</h2>
+<p>PyTorch는 네 선형층의 가중치를 (i, f, g, o) 순서로 이어 붙여 행렬 하나로 저장한다. 입력 차원 $D$, 은닉 크기 $H$이면 <code>weight_ih</code>는 $4H \times D$, <code>weight_hh</code>는 $4H \times H$이고, 편향은 <code>bias_ih</code>와 <code>bias_hh</code> 두 벌(각 $4H$)이다. 파라미터 수는 $4(DH + H^2 + 2H)$다. 같은 크기의 기본 RNN은 $DH + H^2 + 2H$이므로 LSTM은 정확히 4배다. 미니 프로젝트 노트북의 첫 부분은 이 구조대로 셀을 직접 구현해 <code>nn.LSTMCell</code>과 비교한다.</p>
+<pre><code class="language-python">def lstm_cell(x, h, c, W_ih, W_hh, b_ih, b_hh):
+    z = x @ W_ih.T + b_ih + h @ W_hh.T + b_hh                # (B, 4H): 네 선형층을 한 번에
+    i, f, g, o = z.chunk(4, dim=1)
+    i, f, g, o = torch.sigmoid(i), torch.sigmoid(f), torch.tanh(g), torch.sigmoid(o)
+    c = f * c + i * g                                         # 셀 상태: 곱이 아니라 더하기로 갱신
+    h = o * torch.tanh(c)
+    return h, c
+
+cell = nn.LSTMCell(10, 16)
+x1, h0, c0 = torch.randn(4, 10), torch.randn(4, 16), torch.randn(4, 16)
+h_me, c_me = lstm_cell(x1, h0, c0, cell.weight_ih, cell.weight_hh, cell.bias_ih, cell.bias_hh)
+h_ref, c_ref = cell(x1, (h0, c0))</code></pre>
+{{OUT:cell}}
+<p>차이가 float32의 반올림 오차 수준이므로 식과 저장 순서를 정확히 이해한 것이다. 같은 방법으로 학습된 모델의 가중치를 꺼내 게이트 값을 직접 계산할 수 있다. 미니 프로젝트 5단계가 그렇게 한다.</p>
+
+<h2 data-min="20" data-kind="concept">GRU</h2>
+<p><dfn data-t="gru">GRU</dfn>(gated recurrent unit, Cho et al., 2014)는 LSTM을 단순하게 줄인 구조다. 셀 상태를 따로 두지 않고 은닉 상태 하나가 기억을 맡으며, 게이트는 두 개다. PyTorch의 정의는 다음과 같다.</p>
+<p>$$\begin{aligned} r_t &amp;= \sigma(x_tW_{xr} + h_{t-1}W_{hr} + b_r) &amp;&amp;\text{리셋 게이트}\\ z_t &amp;= \sigma(x_tW_{xz} + h_{t-1}W_{hz} + b_z) &amp;&amp;\text{갱신 게이트}\\ n_t &amp;= \tanh\big(x_tW_{xn} + b_{xn} + r_t \odot (h_{t-1}W_{hn} + b_{hn})\big) &amp;&amp;\text{후보 상태}\\ h_t &amp;= (1 - z_t) \odot n_t + z_t \odot h_{t-1} \end{aligned}$$</p>
+<ul>
+  <li><b>갱신 게이트 $z_t$.</b> 이전 상태를 남길 비율이 $z_t$, 새 후보를 받을 비율이 $1 - z_t$다. LSTM의 망각 게이트와 입력 게이트를 하나로 묶어 "남긴 만큼만 새로 쓴다". $z_t = 1$이면 상태가 그대로 복사된다.</li>
+  <li><b>리셋 게이트 $r_t$.</b> 후보 상태를 만들 때 이전 상태를 얼마나 참고할지 정한다. $r_t = 0$이면 과거를 무시하고 현재 입력만으로 후보를 만든다.</li>
+  <li><b>출력 게이트가 없다.</b> 은닉 상태가 곧 기억이고 출력이다.</li>
+</ul>
+<p>문헌에 따라 $z_t$와 $1 - z_t$의 자리가 바뀌어 있으므로(갱신 게이트가 "새 후보의 비율"을 뜻하는 경우) 식을 읽을 때 정의를 확인한다.</p>
+<table>
+  <thead><tr><th></th><th>기본 RNN</th><th>LSTM</th><th>GRU</th></tr></thead>
+  <tbody>
+    <tr><td>상태</td><td>$h_t$</td><td>$h_t$, $c_t$</td><td>$h_t$</td></tr>
+    <tr><td>게이트</td><td>없음</td><td>입력, 망각, 출력</td><td>갱신, 리셋</td></tr>
+    <tr><td>선형층 수</td><td>1</td><td>4</td><td>3</td></tr>
+    <tr><td>파라미터 ($D = 10$, $H = 16$)</td><td>448</td><td>1,792</td><td>1,344</td></tr>
+    <tr><td>기억을 유지하는 방법</td><td>$W_h$에 맡김</td><td>$f \approx 1$, $i \approx 0$</td><td>$z \approx 1$</td></tr>
+  </tbody>
+</table>
+<p>여러 과제에서 LSTM과 GRU를 비교한 연구(Chung et al., 2014; Jozefowicz et al., 2015)의 결론은 "어느 한쪽이 늘 낫지는 않다"였다. GRU는 파라미터가 25% 적고 조금 빠르다. Jozefowicz 등은 LSTM의 망각 게이트 편향을 1로 초기화하면 두 구조의 차이가 거의 사라진다고 보고했다.</p>
+
+<h2 data-min="20" data-kind="practice">nn.LSTM과 nn.GRU 사용법</h2>
+<p><code>nn.LSTM(input_size, hidden_size, num_layers=1, batch_first=False, dropout=0, bidirectional=False)</code>는 시퀀스 전체를 한 번에 처리한다(내부에서 시점마다 셀을 반복한다). <code>batch_first=True</code>이면 입력이 (배치, 길이, 입력 차원)이다. 출력은 두 가지다.</p>
+<ul>
+  <li><code>out</code>: 마지막 층의 모든 시점 은닉 상태. (배치, 길이, 은닉 × 방향 수).</li>
+  <li><code>(h_n, c_n)</code>: 모든 층의 마지막 시점 은닉 상태와 셀 상태. 각각 (층 수 × 방향 수, 배치, 은닉). <code>batch_first</code>와 상관없이 배치가 둘째 축이다. GRU와 RNN은 <code>h_n</code>만 돌려준다.</li>
+</ul>
+<pre><code class="language-python">x = torch.randn(4, 7, 10)                                  # 배치 4, 길이 7, 입력 10
+for name, cls in [("RNN", nn.RNN), ("GRU", nn.GRU), ("LSTM", nn.LSTM)]:
+    m = cls(10, 16, batch_first=True)
+    out, state = m(x)
+    ...
+lstm2 = nn.LSTM(10, 16, num_layers=2, bidirectional=True, batch_first=True)
+out, (h_n, c_n) = lstm2(x)</code></pre>
+{{OUT:shapes}}
+<p><b>다층.</b> <code>num_layers=2</code>이면 1층의 출력 시퀀스 전체가 2층의 입력이 된다. 층 사이에 드롭아웃을 넣으려면 <code>dropout</code>을 준다(마지막 층 뒤에는 적용되지 않는다). 실무에서는 2~3층이 흔하다.</p>
+<p><b>양방향.</b> <dfn data-t="bidirectional">양방향 RNN</dfn>은 앞에서 뒤로 읽는 RNN과 뒤에서 앞으로 읽는 RNN을 따로 두고 두 은닉 상태를 이어 붙인다. 시점 $t$의 출력이 $t$ 앞뒤의 맥락을 모두 담으므로, 문장 전체를 본 뒤 판단하는 분류나 품사 태깅에 쓴다. 다음 토큰을 예측하는 언어 모델처럼 미래를 보면 안 되는 과제에는 쓸 수 없다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 306" width="640" role="img" aria-label="2층 양방향 LSTM에서 out과 h_n이 가리키는 위치">
+  <g font-size="12">
+  <path d="M168 250 V70" class="s-mu" stroke-width="1" opacity=".7"/>
+  <path d="M262 250 V70" class="s-mu" stroke-width="1" opacity=".7"/>
+  <path d="M356 250 V70" class="s-mu" stroke-width="1" opacity=".7"/>
+  <path d="M450 250 V70" class="s-mu" stroke-width="1" opacity=".7"/>
+  <text x="20" y="266" class="s-txm" font-size="11.5">입력</text>
+  <rect x="146" y="251" width="44" height="22" rx="4" class="s-f" stroke-width="1"/><text x="168" y="266" text-anchor="middle" class="s-tx" font-size="11.5">x<tspan dy="4" font-size="8.5">1</tspan></text>
+  <rect x="240" y="251" width="44" height="22" rx="4" class="s-f" stroke-width="1"/><text x="262" y="266" text-anchor="middle" class="s-tx" font-size="11.5">x<tspan dy="4" font-size="8.5">2</tspan></text>
+  <rect x="334" y="251" width="44" height="22" rx="4" class="s-f" stroke-width="1"/><text x="356" y="266" text-anchor="middle" class="s-tx" font-size="11.5">x<tspan dy="4" font-size="8.5">3</tspan></text>
+  <rect x="428" y="251" width="44" height="22" rx="4" class="s-f" stroke-width="1"/><text x="450" y="266" text-anchor="middle" class="s-tx" font-size="11.5">x<tspan dy="4" font-size="8.5">4</tspan></text>
+  <text x="20" y="218" class="s-txm" font-size="11.5">1층 →</text>
+  <rect x="146" y="203" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="240" y="203" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="334" y="203" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="428" y="203" width="44" height="22" rx="4" class="s-acs" stroke-width="1.6"/>
+  <text x="450" y="218" text-anchor="middle" class="s-txa" font-size="10.5" font-weight="600">h_n[0]</text>
+  <path d="M190 214 H232" class="s-mu" stroke-width="1.3"/><polygon points="240,214 232,209.5 232,218.5" class="s-txm"/>
+  <path d="M284 214 H326" class="s-mu" stroke-width="1.3"/><polygon points="334,214 326,209.5 326,218.5" class="s-txm"/>
+  <path d="M378 214 H420" class="s-mu" stroke-width="1.3"/><polygon points="428,214 420,209.5 420,218.5" class="s-txm"/>
+  <text x="20" y="176" class="s-txm" font-size="11.5">1층 ←</text>
+  <rect x="146" y="161" width="44" height="22" rx="4" class="s-acs" stroke-width="1.6"/>
+  <text x="168" y="176" text-anchor="middle" class="s-txa" font-size="10.5" font-weight="600">h_n[1]</text>
+  <rect x="240" y="161" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="334" y="161" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="428" y="161" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <path d="M240 172 H198" class="s-mu" stroke-width="1.3"/><polygon points="190,172 198,167.5 198,176.5" class="s-txm"/>
+  <path d="M334 172 H292" class="s-mu" stroke-width="1.3"/><polygon points="284,172 292,167.5 292,176.5" class="s-txm"/>
+  <path d="M428 172 H386" class="s-mu" stroke-width="1.3"/><polygon points="378,172 386,167.5 386,176.5" class="s-txm"/>
+  <text x="20" y="128" class="s-txm" font-size="11.5">2층 →</text>
+  <rect x="146" y="113" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="240" y="113" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="334" y="113" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="428" y="113" width="44" height="22" rx="4" class="s-acs" stroke-width="1.6"/>
+  <text x="450" y="128" text-anchor="middle" class="s-txa" font-size="10.5" font-weight="600">h_n[2]</text>
+  <path d="M190 124 H232" class="s-mu" stroke-width="1.3"/><polygon points="240,124 232,119.5 232,128.5" class="s-txm"/>
+  <path d="M284 124 H326" class="s-mu" stroke-width="1.3"/><polygon points="334,124 326,119.5 326,128.5" class="s-txm"/>
+  <path d="M378 124 H420" class="s-mu" stroke-width="1.3"/><polygon points="428,124 420,119.5 420,128.5" class="s-txm"/>
+  <text x="20" y="86" class="s-txm" font-size="11.5">2층 ←</text>
+  <rect x="146" y="71" width="44" height="22" rx="4" class="s-acs" stroke-width="1.6"/>
+  <text x="168" y="86" text-anchor="middle" class="s-txa" font-size="10.5" font-weight="600">h_n[3]</text>
+  <rect x="240" y="71" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="334" y="71" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <rect x="428" y="71" width="44" height="22" rx="4" class="s-f" stroke-width="1"/>
+  <path d="M240 82 H198" class="s-mu" stroke-width="1.3"/><polygon points="190,82 198,77.5 198,86.5" class="s-txm"/>
+  <path d="M334 82 H292" class="s-mu" stroke-width="1.3"/><polygon points="284,82 292,77.5 292,86.5" class="s-txm"/>
+  <path d="M428 82 H386" class="s-mu" stroke-width="1.3"/><polygon points="378,82 386,77.5 386,86.5" class="s-txm"/>
+  <text x="168" y="46" text-anchor="middle" class="s-tx" font-size="11">out[:, 0]</text>
+  <path d="M142 56 h52" class="s-ac" stroke-width="2"/>
+  <text x="262" y="46" text-anchor="middle" class="s-tx" font-size="11">out[:, 1]</text>
+  <path d="M236 56 h52" class="s-ac" stroke-width="2"/>
+  <text x="356" y="46" text-anchor="middle" class="s-tx" font-size="11">out[:, 2]</text>
+  <path d="M330 56 h52" class="s-ac" stroke-width="2"/>
+  <text x="450" y="46" text-anchor="middle" class="s-tx" font-size="11">out[:, 3]</text>
+  <path d="M424 56 h52" class="s-ac" stroke-width="2"/>
+  <text x="356" y="24" text-anchor="middle" class="s-txm" font-size="11.5">out[:, t] = [2층 →의 t 시점, 2층 ←의 t 시점] (길이 32)</text>
+  <text x="500" y="128" class="s-txa" font-size="11">h_n[2] = out[:, -1, :16]</text>
+  <text x="500" y="86" class="s-txa" font-size="11">h_n[3] = out[:, 0, 16:]</text>
+  <text x="500" y="218" class="s-txm" font-size="11">h_n[0], h_n[1]: 1층</text>
+  <text x="320" y="298" text-anchor="middle" class="s-txm" font-size="11.5">h_n의 형상: (층 수 × 방향 수, 배치, 은닉) = (4, 배치, 16)</text>
+  </g>
+</svg>
+<figcaption>길이 4인 입력에 2층 양방향 LSTM(은닉 16)을 적용할 때. <code>out</code>은 2층의 두 방향을 시점마다 이어 붙이고, <code>h_n</code>은 층과 방향마다 "마지막으로 계산한" 상태를 모은다. 역방향의 마지막 상태는 첫 시점 위치에 있다.</figcaption>
+</figure>
+<div class="box warn" data-title="분류에 쓸 은닉 상태 고르기"><p>단방향이면 마지막 시점의 은닉 상태 <code>out[:, -1]</code>(= <code>h_n[-1]</code>)를 쓴다. 양방향에서 <code>out[:, -1]</code>의 역방향 절반은 마지막 토큰 하나만 읽은 상태이므로, 정방향의 마지막 상태 <code>h_n[-2]</code>와 역방향의 마지막 상태 <code>h_n[-1]</code>(첫 시점에 도달한 상태)을 이어 붙인다. 패딩된 배치에서는 <code>out[:, -1]</code>이 패딩까지 읽은 상태가 되므로 시퀀스마다 실제 마지막 위치를 골라 쓰거나 <code>pack_padded_sequence</code>를 쓴다(38일차, 42일차).</p></div>
+
+<h2 data-min="10" data-kind="concept">학습을 돕는 요령</h2>
+<ul>
+  <li><b>기울기 클리핑.</b> 셀 상태 경로가 안정적이어도 다른 경로로 기울기가 폭발할 수 있다. 노름 클리핑(1~5)은 RNN 학습의 기본값이다(24일차).</li>
+  <li><b>게이트 편향 초기화.</b> 망각 게이트의 편향을 양수로 두면 처음부터 기억이 오래 유지되어 먼 과거까지 기울기가 전해진다. 편향 $b$에 대응하는 기억의 시간 척도는 약 $1/(1 - \sigma(b)) = 1 + e^{b}$시점이다($b = 1$이면 3.7, $b = 4$이면 56). 다뤄야 할 길이 $T$에 맞춰 $b \approx \ln T$로 두는 방법을 chrono 초기화라 한다(Tallec &amp; Ollivier, 2018). 미니 프로젝트에서 효과를 직접 잰다.</li>
+  <li><b>순환 가중치의 직교 초기화.</b> $W_h$를 직교 행렬로 초기화하면 처음에 상태의 크기가 보존된다(36일차의 BPTT 시각화).</li>
+  <li><b>층 정규화와 드롭아웃.</b> 배치 정규화는 시점마다 통계가 달라 RNN에 맞지 않는다. 대신 층 정규화를 쓰고, 드롭아웃은 층 사이(시간 방향이 아닌 곳)에 넣는다.</li>
+</ul>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>게이트 = 시그모이드 벡터를 원소별로 곱해 통과 비율을 정하는 장치. 언제 열고 닫을지를 입력으로부터 학습한다.</li>
+  <li>LSTM: $c_t = f_t \odot c_{t-1} + i_t \odot g_t$, $h_t = o_t \odot \tanh(c_t)$. 셀 상태 경로의 기울기는 $\prod f_s$라서 $f \approx 1$이면 보존된다.</li>
+  <li>GRU: $h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$. 게이트 2개, 파라미터는 LSTM의 3/4. 성능은 과제에 따라 비슷하다.</li>
+  <li><code>nn.LSTM</code>: <code>out</code>은 마지막 층의 모든 시점, <code>h_n</code>은 모든 층의 마지막 시점. 양방향은 두 방향을 이어 붙이며, 분류에는 <code>h_n[-2]</code>와 <code>h_n[-1]</code>을 잇는다.</li>
+  <li>게이트가 있다고 장기 기억이 저절로 학습되지는 않는다. 망각(갱신) 게이트의 편향을 기억할 길이에 맞게 초기화한다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"LSTM의 셀 상태 경로에서 c_t에 대한 c_{t-1}의 (직접) 미분은?","o":["W_h","diag(f_t)","diag(1 − h_t²) W_h","i_t ⊙ g_t"],"a":1,"e":"c_t = f_t ⊙ c_{t−1} + i_t ⊙ g_t에서 c_{t−1}에 곱해진 것은 f_t뿐이다."},
+ {"q":"망각 게이트가 0, 입력 게이트가 1일 때 셀 상태는?","o":["이전 값을 그대로 유지","이전 값을 지우고 후보 값 g로 바뀜","0이 됨","이전 값과 g의 평균"],"a":1,"e":"c_t = 0 · c_{t−1} + 1 · g_t = g_t."},
+ {"q":"게이트에 tanh 대신 시그모이드를 쓰는 이유는?","o":["계산이 빠르므로","0~1 값이라 통과 비율로 해석되므로","기울기가 더 크므로","음수 기억을 만들려고"],"a":1,"e":"후보 값 g는 내용이므로 −1~1의 tanh를 쓴다."},
+ {"q":"입력 차원 D = 8, 은닉 H = 32인 LSTM 한 층의 파라미터 수는? (PyTorch, 편향 두 벌)","o":["1,344","4,096","5,248","5,376"],"a":3,"e":"4(DH + H² + 2H) = 4(256 + 1,024 + 64) = 5,376. 편향을 한 벌만 두면 5,248이다."},
+ {"q":"GRU에서 갱신 게이트 z_t가 1이면?","o":["은닉 상태가 후보로 완전히 바뀐다","은닉 상태가 그대로 복사된다","은닉 상태가 0이 된다","리셋 게이트가 닫힌다"],"a":1,"e":"PyTorch 정의에서 h_t = (1 − z_t) ⊙ n_t + z_t ⊙ h_{t−1}."},
+ {"q":"nn.LSTM(10, 16, num_layers=3, bidirectional=True)의 h_n 형상은? (배치 5)","o":["(3, 5, 16)","(6, 5, 16)","(5, 6, 16)","(3, 5, 32)"],"a":1,"e":"(층 수 × 방향 수, 배치, 은닉) = (6, 5, 16)."},
+ {"q":"양방향 LSTM을 쓸 수 없는 과제는?","o":["감성 분류","품사 태깅","다음 단어를 예측하는 언어 모델","개체명 인식"],"a":2,"e":"생성할 때는 미래 토큰이 아직 없다."},
+ {"q":"망각 게이트 편향을 4로 초기화하면 기억의 시간 척도(1/(1−f))는 대략?","o":["2시점","5시점","56시점","1000시점"],"a":2,"e":"1 + e⁴ ≈ 55.6."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>은닉 크기 $H$인 GRU 한 층(입력 차원 $D$)의 파라미터 수를 PyTorch 기준으로 식으로 쓰고, $D = 10$, $H = 16$일 때 값을 구하라.
+    <details class="sol"><summary>풀이</summary><p>선형층 3개 × ($DH + H^2 + 2H$) = $3(DH + H^2 + 2H)$. $D = 10$, $H = 16$이면 $3(160 + 256 + 32) = 1{,}344$로 노트북의 출력과 같다.</p></details></li>
+  <li>망각 게이트 $f$가 모든 시점에서 0.95로 일정하고 입력 게이트가 0이라면, 첫 시점의 셀 상태 값은 100시점 뒤에 몇 배가 되는가? 같은 값을 1/2로 줄이는 데 걸리는 시점 수(반감기)도 구하라.
+    <details class="sol"><summary>풀이</summary><p>$0.95^{99} \approx 0.0062$배. 반감기는 $\ln 2 / (-\ln 0.95) \approx 13.5$시점. 망각 게이트 편향 $b$에 대해 $f = \sigma(b)$이므로 $b = \ln(0.95/0.05) \approx 2.9$에 해당한다.</p></details></li>
+  <li>2층 양방향 LSTM(은닉 16)의 <code>out</code>에서 마지막 층 정방향의 마지막 시점 상태와 역방향의 마지막 상태를 꺼내는 인덱싱을 쓰고, 각각 <code>h_n</code>의 어느 원소와 같은지 말하라.
+    <details class="sol"><summary>풀이</summary><p>정방향은 <code>out[:, -1, :16]</code> = <code>h_n[-2]</code>, 역방향은 첫 시점 위치의 뒤쪽 절반 <code>out[:, 0, 16:]</code> = <code>h_n[-1]</code>이다. 역방향 RNN은 마지막 시점에서 시작해 첫 시점에서 끝나기 때문이다. 노트북 1단계의 <code>torch.allclose</code> 두 줄이 이것을 확인한다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 장기 기억 과제 비교</h2>
+<section class="project" data-title="첫 기호를 기억해야 하는 과제로 RNN, GRU, LSTM의 장기 기억 능력을 비교하고 게이트 편향 초기화의 효과를 확인하기" data-min="45">
+<p class="lead">기호 8개 중 하나씩 무작위로 뽑은 길이 $T$의 시퀀스를 읽고, 마지막 시점에 첫 번째 기호를 맞히는 과제다. 첫 기호 뒤의 $T - 1$개는 정답과 무관한 방해물이고, 찍으면 12.5%다. 정답 정보가 $T - 1$시점을 건너가야 하므로 $T$를 늘리면 장기 기억 능력을 직접 잴 수 있다.</p>
+<p><a class="colab" data-nb="d37_lstm_gru.ipynb">Colab에서 노트북 열기</a></p>
+<ol class="steps">
+  <li><b>형상과 셀 확인.</b> 노트북 1~2단계를 실행해 위 절의 출력과 같은지 확인한다.</li>
+  <li><b>기본 초기화로 비교.</b> 은닉 64의 RNN, GRU, LSTM 위에 선형 분류기를 얹고, 마지막 시점의 은닉 상태로 첫 기호를 맞힌다. Adam(학습률 0.003), 배치 64, 기울기 클리핑 1로 1,500스텝 학습하고 100스텝마다 고정된 평가 시퀀스 1,000개로 정확도를 잰다. $T$ = 10, 30, 100에서 세 모델을 비교한다.
+<pre><code class="language-python">class Recaller(nn.Module):
+    def __init__(self, kind, hidden=64, gate_bias=None):
+        super().__init__()
+        self.rnn = {"RNN": nn.RNN, "GRU": nn.GRU, "LSTM": nn.LSTM}[kind](N_SYM, hidden, batch_first=True)
+        self.head = nn.Linear(hidden, N_SYM)
+        if gate_bias is not None:
+            init_gate_bias(self.rnn, gate_bias)
+
+    def forward(self, x):
+        out, _ = self.rnn(x)
+        return self.head(out[:, -1])                          # 마지막 시점의 은닉 상태로 분류</code></pre>
+{{OUT:recall}}
+{{SVG:curves}}
+  </li>
+  <li><b>결과 해석.</b> 길이 10에서는 셋 다 완벽하게 풀지만 길이 30부터는 GRU와 LSTM도 찍는 수준에 머문다. 게이트가 있어도 기본 초기화에서는 $f \approx 0.5$(GRU는 $z \approx 0.5$)라 기억이 시점마다 절반씩 사라지고, 첫 기호가 중요하다는 학습 신호가 첫 시점까지 돌아오지 못한다. 학습을 시작할 실마리가 없는 것이다. {{TXT:rnn}}</li>
+  <li><b>게이트 편향 초기화.</b> 망각(GRU는 갱신) 게이트의 편향을 4로 두면 기억의 시간 척도가 약 56시점이 된다. LSTM은 입력 게이트의 편향을 −4로 두어 방해물이 셀 상태를 덮어쓰지 않게 한다. GRU는 갱신 게이트 하나가 둘 다 정한다.
+<pre><code class="language-python">def init_gate_bias(rnn, b):
+    """망각(LSTM)·갱신(GRU) 게이트의 편향을 b로 둔다. LSTM은 입력 게이트의 편향을 -b로 둔다."""
+    H = rnn.hidden_size
+    with torch.no_grad():
+        rnn.bias_ih_l0.zero_()
+        rnn.bias_hh_l0.zero_()
+        if isinstance(rnn, nn.LSTM):                          # 게이트 순서 (i, f, g, o)
+            rnn.bias_ih_l0[:H] = -b                           # 입력 게이트: 닫아 둔다
+            rnn.bias_ih_l0[H:2 * H] = b                       # 망각 게이트: 열어 둔다
+        else:                                                 # GRU 게이트 순서 (r, z, n)
+            rnn.bias_ih_l0[H:2 * H] = b                       # 갱신 게이트: 이전 상태 유지</code></pre>
+{{OUT:bias}}
+{{SVG:bias}}
+  </li>
+  <li><b>게이트 들여다보기.</b> 길이 100을 학습한 LSTM의 가중치로 게이트를 직접 계산한다(위 절의 <code>lstm_cell</code>과 같은 식). 평가 시퀀스 1,000개에 대해 마지막 셀 상태 $c_{100}$의 분산 가운데 첫 기호로 설명되는 비율이 가장 큰 유닛을 고르고, 그 유닛의 셀 상태와 게이트를 시점별로 그린다.
+{{OUT:gates}}
+{{SVG:gates}}
+{{TXT:gates}}
+  </li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>이 페이지의 수치와 그래프는 노트북을 CPU에서 처음부터 끝까지 실행한 결과다(전체 {{CPU_TIME}}). GPU에서는 연산 순서가 달라 정확도 곡선이 조금 다를 수 있다. 특히 실패한 설정이 우연히 일부를 맞히는 정도(12~40%)는 난수 시드에 따라 달라진다.</p></div>
+<details class="sol"><summary>연습 (노트북 6단계) 참고 답안</summary>
+{{SOL:ex}}
+</details>
+</section>

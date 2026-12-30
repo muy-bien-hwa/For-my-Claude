@@ -1,0 +1,73 @@
+<ul class="goals">
+  <li>6주차의 기법(정규화, 토큰화, 임베딩, 양방향 LSTM, 마스크 풀링)을 묶어 한국어 감성 분류기를 처음부터 만든다.</li>
+  <li>TF-IDF + 로지스틱 회귀로 강한 기준선을 세우고, 신경망과 공정하게 비교할 수 있다.</li>
+  <li>검증 세트로 모델을 고르고 평가 세트는 마지막에 한 번만 쓰는 절차를 지킬 수 있다.</li>
+  <li>정확도 숫자 너머로 두 모델이 틀리는 리뷰의 유형을 분석할 수 있다.</li>
+</ul>
+
+<h2 data-min="10" data-kind="review">프로젝트 개요</h2>
+<p>네이버 영화 리뷰 말뭉치(NSMC)는 140자 이내의 영화 리뷰 20만 개(학습 15만, 평가 5만)에 긍정(평점 9~10)·부정(평점 1~4) 레이블을 붙인 데이터다. 긍정과 부정이 거의 반반이라 정확도로 평가한다. 이번 주에 배운 것으로 분류기 두 개를 만들어 비교한다. 하나는 단어·글자 조각의 빈도만 보는 TF-IDF + 로지스틱 회귀이고, 하나는 음절 단위 양방향 LSTM이다.</p>
+<div class="flow"><div>데이터<br>정규화</div><div>기준선<br>TF-IDF + 로지스틱</div><div class="hl">BiLSTM<br>음절 임베딩</div><div>평가 세트<br>한 번만</div><div>오류 분석</div><div>보고서</div></div>
+<p><a class="colab" data-nb="w6_nsmc.ipynb">Colab에서 노트북 열기</a></p>
+<div class="box note" data-title="이 페이지의 수치"><p>이 페이지의 수치는 노트북을 처음부터 끝까지 실행한 결과다. 검증 환경에는 GPU가 없어 CPU로 실행했다(전체 {{CPU_TIME}}). GPU에서는 연산 순서의 차이로 LSTM의 정확도가 0.1~0.3%p 안팎으로 다를 수 있다.</p></div>
+<h3>완료 기준</h3>
+<ul class="checklist" data-id="w6-project">
+  <li>학습 세트에서 검증 세트를 떼어 내고, 평가 세트는 마지막에 한 번만 썼다.</li>
+  <li>TF-IDF + 로지스틱 회귀 기준선을 단어 n-gram과 글자 n-gram으로 만들고 검증 정확도를 비교했다.</li>
+  <li>로지스틱 회귀의 가중치로 모델이 기대는 n-gram을 확인했다.</li>
+  <li>음절 단위 양방향 LSTM 분류기를 마스크 풀링과 길이별 배치로 구현하고 학습했다.</li>
+  <li>평가 세트에서 모델들과 앙상블을 비교했다.</li>
+  <li>길이별 정확도와 틀린 리뷰로 두 모델의 강점과 약점을 정리했다.</li>
+  <li>결과를 다섯 문장 이내의 보고서로 정리했다.</li>
+</ul>
+
+<h2 data-min="20" data-kind="project">1단계: 데이터</h2>
+{{STEP1}}
+
+<h2 data-min="30" data-kind="project">2단계: 기준선 — TF-IDF와 로지스틱 회귀</h2>
+<p>신경망을 학습하기 전에 간단하고 강한 기준선을 세운다. 리뷰를 n-gram(연속된 토큰 $n$개)의 출현 빈도 벡터로 바꾸고 로지스틱 회귀(10일차)로 분류한다. 단어의 순서는 n-gram 안에서만 반영되므로 "단어 주머니"(bag of words) 계열의 방법이다.</p>
+<p>빈도를 그대로 쓰면 "영화", "정말"처럼 어디에나 나오는 n-gram이 벡터를 지배한다. <dfn data-t="tfidf">TF-IDF</dfn>는 리뷰 $d$ 안의 빈도(TF)에 그 n-gram이 드물수록 커지는 가중치(IDF)를 곱한다.</p>
+<p>$$\text{tfidf}(g, d) = \underbrace{(1 + \log \text{tf}(g, d))}_{\text{리뷰 안에서 자주}} \times \underbrace{\Big(\log\frac{1 + N}{1 + \text{df}(g)} + 1\Big)}_{\text{전체에서 드물게}}$$</p>
+<p>$N$은 리뷰 수, $\text{df}(g)$는 $g$가 나온 리뷰 수다(scikit-learn의 <code>sublinear_tf=True</code> 설정). 리뷰마다 벡터를 길이 1로 정규화한다. 특징은 두 가지로 만든다.</p>
+<ul>
+  <li><b>단어 1~2-gram.</b> 띄어쓰기 단위의 단어와 연속된 두 단어. 38일차에 본 것처럼 한국어 어절은 형태가 다양해 같은 말이 여러 특징으로 흩어진다.</li>
+  <li><b>글자 1~4-gram.</b> 단어 경계 안의 연속된 글자 1~4개(<code>analyzer="char_wb"</code>). "재미없", "없다"처럼 활용형이 공유하는 조각을 잡으므로 서브워드와 같은 효과를 낸다.</li>
+</ul>
+{{STEP2}}
+
+<h2 data-min="40" data-kind="project">3단계: 음절 단위 양방향 LSTM</h2>
+<p>리뷰를 음절의 열로 바꿔(학습 세트에 5번 이상 나온 음절, 나머지는 &lt;unk&gt;, 최대 140자) 다음 모델에 넣는다.</p>
+<div class="flow"><div>음절 ID<br>(B, L)</div><div>임베딩 128<br>드롭아웃 0.3</div><div class="hl">2층 양방향 LSTM<br>은닉 128 × 2방향</div><div>마스크 최대 풀링<br>+ 마스크 평균 풀링</div><div>선형층<br>긍정 로짓</div></div>
+<pre><code class="language-python">def forward(self, x):
+    mask = (x != 0).unsqueeze(-1)                          # (B, L, 1), 패딩이 아니면 True
+    h, _ = self.rnn(self.drop(self.emb(x)))                # (B, L, 2H)
+    h_max = h.masked_fill(~mask, -1e4).max(dim=1).values   # 패딩을 뺀 최대 풀링
+    h_mean = (h * mask).sum(1) / mask.sum(1)               # 패딩을 뺀 평균 풀링
+    return self.fc(self.drop(torch.cat([h_max, h_mean], dim=1))).squeeze(1)</code></pre>
+<p>학습 설정: AdamW(가중치 감쇠 0.01), 원사이클 학습률(최대 0.002), 배치 128, 4에폭, 기울기 클리핑 1. 길이가 비슷한 리뷰끼리 배치로 묶고 배치의 순서를 섞는다(38일차). 에폭마다 검증 정확도를 재고 가장 좋은 에폭의 가중치를 저장한다(30일차의 체크포인트).</p>
+{{STEP3}}
+
+<h2 data-min="20" data-kind="project">4단계: 평가 세트에서 비교</h2>
+<p>검증 정확도로 고른 모델들을 평가 세트 5만 개에서 한 번씩 잰다. TF-IDF(글자)와 LSTM의 긍정 확률을 평균한 앙상블(26일차)도 함께 잰다.</p>
+{{STEP4}}
+
+<h2 data-min="30" data-kind="project">5단계: 오류 분석</h2>
+{{STEP5}}
+
+<h2 data-min="10" data-kind="project">6단계: 직접 써 본 리뷰</h2>
+<p>조금씩 바꾼 문장 쌍으로 두 모델이 무엇에 반응하는지 시험한다.</p>
+{{STEP6}}
+
+<h2 data-min="10" data-kind="project">7단계: 보고서</h2>
+<p>결과를 다섯 문장 이내로 정리한다. 무엇을 비교했고(데이터, 모델, 설정), 무엇이 얼마나 나았으며, 왜 그렇다고 보는지, 남은 문제가 무엇인지를 쓴다.</p>
+<details class="sol"><summary>보고서 예시</summary>
+{{REPORT}}
+</details>
+
+<h2 data-min="10" data-kind="project">확장 과제</h2>
+<ol class="exercises">
+  <li>38일차의 BPE(병합 2,000번)로 토큰화해 LSTM을 학습하고 음절 단위와 비교하라. 시퀀스가 짧아져 학습이 얼마나 빨라지는지도 재라.</li>
+  <li>39일차처럼 학습 리뷰로 word2vec을 학습해 임베딩 층을 초기화하면(<code>nn.Embedding.from_pretrained</code>) 수렴 속도나 정확도가 달라지는지 확인하라.</li>
+  <li>학습 데이터를 1천, 1만, 14만 개로 바꿔 TF-IDF와 LSTM의 정확도 곡선을 그려라. 데이터가 적을 때 어느 쪽이 유리한가?</li>
+  <li>46일차에 사전학습된 BERT를 이 데이터로 미세조정한다. 그때 이 페이지의 결과를 기준선으로 쓴다.</li>
+</ol>

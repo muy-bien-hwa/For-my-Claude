@@ -1,0 +1,298 @@
+<ul class="goals">
+  <li>원-핫 표현의 한계를 설명하고, 임베딩 층이 원-핫 벡터와 행렬의 곱(행 꺼내기)과 같음을 보일 수 있다.</li>
+  <li>분포 가설을 설명하고, 문맥 창으로 (중심 단어, 문맥 단어) 쌍을 만들 수 있다.</li>
+  <li>스킵그램과 네거티브 샘플링의 목적 함수와 기울기를 유도하고 NumPy로 구현할 수 있다.</li>
+  <li>코사인 유사도로 비슷한 단어를 찾고, 임베딩 공간의 구조(군집, 유추, 반의어, 편향)를 해석할 수 있다.</li>
+  <li>학습된 임베딩을 다른 모델의 입력으로 쓰는 방법과 그 한계를 설명할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">단어를 벡터로</h2>
+<p>38일차에 텍스트를 정수 ID의 열로 바꿨다. 신경망에 넣으려면 ID를 다시 벡터로 바꿔야 한다. 가장 단순한 방법은 11일차의 원-핫 벡터다. 어휘가 $|V|$개이면 단어 $w$를 $w$번째 칸만 1인 길이 $|V|$의 벡터로 나타낸다. 원-핫에는 두 가지 문제가 있다.</p>
+<ul>
+  <li><b>크기.</b> 어휘가 3만 개면 단어 하나가 길이 3만의 벡터다. 거의 전부 0이다.</li>
+  <li><b>유사도가 없다.</b> 서로 다른 두 원-핫 벡터의 내적은 항상 0이다. "재밌다"와 "재미있다"의 거리가 "재밌다"와 "환불"의 거리와 같다. 한 단어에서 배운 것이 비슷한 단어로 옮겨 가지 않는다.</li>
+</ul>
+<p>대신 단어마다 길이 $d$(보통 50~300)의 실수 벡터를 하나씩 두고, 비슷한 단어는 비슷한 벡터가 되도록 학습한다. 단어 ID를 이런 벡터로 바꾸는 표를 <dfn data-t="embedding">임베딩</dfn>이라 한다. $|V| \times d$ 행렬 $E$의 $w$번째 행이 단어 $w$의 벡터다. 원-핫 벡터 $e_w$에 $E$를 곱하면 정확히 그 행이 나오므로, 임베딩 층은 "원-핫 입력을 받는 편향 없는 선형층"과 같다. 다만 실제로 곱하지 않고 행을 꺼내기만 하므로 빠르다. PyTorch의 <code>nn.Embedding(|V|, d)</code>가 이 표이고, 다른 가중치처럼 역전파로 학습된다.</p>
+<pre class="run"><code>import time
+from collections import Counter
+import numpy as np
+import matplotlib.pyplot as plt
+
+vocab_toy = ["영화", "재밌다", "재미있다", "환불"]
+V, d = len(vocab_toy), 3
+onehot = np.eye(V)
+print("원-핫 벡터끼리의 내적:\n", onehot @ onehot.T)
+
+E = np.random.default_rng(0).normal(size=(V, d))            # 임베딩 표 (|V| × d)
+w = 2                                                         # "재미있다"의 ID
+print("원-핫 × E :", (onehot[w] @ E).round(3))
+print("E의 2번 행:", E[w].round(3))                           # 같은 값, 곱셈 없이 꺼내기만
+</code></pre>
+<p>남은 문제는 $E$를 어떻게 학습하느냐다. 감성 분류 같은 과제의 손실로 다른 가중치와 함께 학습할 수도 있지만(42일차), 레이블 없는 텍스트만으로도 좋은 임베딩을 미리 학습할 수 있다. 그 근거가 분포 가설이다.</p>
+
+<h2 data-min="15" data-kind="concept">분포 가설</h2>
+<p>"단어의 뜻은 그 단어와 함께 쓰이는 단어들이 알려 준다"(Firth, 1957). 비슷한 문맥에 나오는 단어는 비슷한 의미를 가진다는 생각을 <dfn data-t="distributional-hypothesis">분포 가설</dfn>이라 한다. 처음 보는 단어 "꿀잼"이 "정말 ○○ 강추", "○○ 또 보고 싶다"처럼 "재밌다"가 오던 자리에 나온다면, 뜻을 몰라도 "재밌다"와 비슷한 말이라고 짐작할 수 있다.</p>
+<p>문맥은 중심 단어 앞뒤 $m$개 단어(문맥 창)로 정한다. 창 크기 $m = 2$로 문장 "주말에 본 액션 영화 정말 재밌다"에서 "영화"를 중심 단어로 하면 문맥 단어는 "본", "액션", "정말", "재밌다"다.</p>
+<table>
+  <thead><tr><th>중심 단어</th><th>문맥 단어 ($m = 2$)</th></tr></thead>
+  <tbody>
+    <tr><td>주말에</td><td>본, 액션</td></tr>
+    <tr><td>액션</td><td>주말에, 본, 영화, 정말</td></tr>
+    <tr><td>영화</td><td>본, 액션, 정말, 재밌다</td></tr>
+    <tr><td>재밌다</td><td>영화, 정말</td></tr>
+  </tbody>
+</table>
+<p>분포 가설을 쓰는 첫 방법은 세는 것이다. 단어 × 문맥 단어의 동시 출현 횟수 행렬을 만들고 4일차의 SVD로 차원을 줄이면 각 단어의 행이 저차원 벡터가 된다(잠재 의미 분석, LSA). word2vec은 같은 정보를 "세기" 대신 "예측하기"로 배운다.</p>
+
+<h2 data-min="30" data-kind="concept">word2vec: 스킵그램과 네거티브 샘플링</h2>
+<p><dfn data-t="word2vec">word2vec</dfn>(Mikolov et al., 2013)은 단어로 주변 단어를 예측하는 아주 얕은 신경망을 학습하고, 그 가중치를 단어 벡터로 쓴다. 문맥 단어들로 가운데 단어를 맞히는 CBOW와, 가운데 단어로 문맥 단어를 맞히는 <dfn data-t="skip-gram">스킵그램</dfn> 두 방식이 있다. 여기서는 스킵그램을 다룬다.</p>
+<p>단어마다 벡터를 두 개 둔다. 중심 단어로 쓰일 때의 $v_w$(입력 임베딩, 행렬 $W_{\text{in}}$의 행)와 문맥 단어로 쓰일 때의 $u_w$(출력 임베딩, 행렬 $W_{\text{out}}$의 행)다. 중심 단어 $c$가 주어졌을 때 문맥 단어 $o$가 나올 확률을 소프트맥스로 쓰면</p>
+<p>$$p(o \mid c) = \frac{\exp(u_o^\top v_c)}{\sum_{w \in V} \exp(u_w^\top v_c)}$$</p>
+<p>이고, 말뭉치의 모든 (중심, 문맥) 쌍에 대해 $-\log p(o \mid c)$의 평균을 줄인다. 분모가 어휘 전체의 합이라 쌍 하나마다 $|V|$번(수만 번)의 내적이 필요하다는 것이 문제다.</p>
+<p><dfn data-t="negative-sampling">네거티브 샘플링</dfn>은 이 다중 분류를 이진 분류로 바꾼다. 실제로 함께 나온 쌍 $(c, o)$는 1, 무작위로 뽑은 단어 $k_1, \dots, k_K$와의 가짜 쌍은 0으로 맞히게 한다. 쌍 하나의 손실은</p>
+<p>$$L = -\log \sigma(u_o^\top v_c) - \sum_{j=1}^{K} \log \sigma(-u_{k_j}^\top v_c)$$</p>
+<p>이고, 계산량은 $|V|$ 대신 $K + 1$(보통 5~20)에 비례한다. 가짜 단어는 단어 빈도의 3/4제곱에 비례하는 확률로 뽑는다. 빈도 그대로 뽑으면 "영화", "정말" 같은 단어만 계속 나오므로, 3/4제곱으로 드문 단어의 몫을 조금 올린 것이다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 262" width="640" role="img" aria-label="스킵그램과 네거티브 샘플링의 구조">
+  <g font-size="12">
+  <text x="62" y="30" text-anchor="middle" class="s-tx" font-weight="600">중심 단어 c</text>
+  <text x="62" y="47" text-anchor="middle" class="s-txm" font-size="11">"영화" (원-핫)</text>
+  <rect x="54" y="62" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="74" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="80" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="92" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="98" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="110" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="116" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <text x="62" y="128" text-anchor="middle" class="s-txm" font-size="10">1</text>
+  <rect x="54" y="134" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="146" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="152" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="164" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="170" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="182" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="188" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="200" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <rect x="54" y="206" width="16" height="16" class="s-f" stroke-width="1"/>
+  <text x="62" y="218" text-anchor="middle" class="s-txm" font-size="10">0</text>
+  <path d="M80 131 H116" class="s-mu" stroke-width="1.4"/><polygon points="124,131 116,126.5 116,135.5" class="s-txm"/>
+  <rect x="126" y="96" width="114" height="70" rx="6" class="s-f2" stroke-width="1"/>
+  <text x="183" y="124" text-anchor="middle" class="s-tx" font-weight="600">W<tspan dy="4" font-size="9">in</tspan></text>
+  <text x="183" y="146" text-anchor="middle" class="s-txm" font-size="11">|V| × d, 행 꺼내기</text>
+  <path d="M240 131 H252" class="s-mu" stroke-width="1.4"/><polygon points="260,131 252,126.5 252,135.5" class="s-txm"/>
+  <rect x="264" y="123" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <rect x="280" y="123" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <rect x="296" y="123" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <rect x="312" y="123" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <rect x="328" y="123" width="16" height="16" class="s-acs" stroke-width="1"/>
+  <text x="304" y="114" text-anchor="middle" class="s-tx" font-weight="600">v<tspan dy="4" font-size="9">c</tspan></text>
+  <text x="420" y="22" text-anchor="middle" class="s-txm" font-size="11">W<tspan dy="3" font-size="9">out</tspan><tspan dy="-3">의 행 u</tspan></text>
+  <path d="M344 131 L380 52" class="s-mu" stroke-width="1.2"/>
+  <rect x="380" y="39" width="80" height="26" rx="5" class="s-f" stroke-width="1"/>
+  <text x="420" y="56" text-anchor="middle" class="s-tx" font-size="11.5">u(재밌다)</text>
+  <text x="420" y="78" text-anchor="middle" class="s-txm" font-size="10.5">실제 문맥 o</text>
+  <path d="M460 52 H486" class="s-mu" stroke-width="1.2"/><polygon points="494,52 486,47.5 486,56.5" class="s-txm"/>
+  <rect x="498" y="39" width="62" height="26" rx="13" class="s-bg" stroke-width="1.2"/>
+  <text x="529" y="56" text-anchor="middle" class="s-tx" font-size="11">σ(u·v)</text>
+  <path d="M560 52 H578" class="s-mu" stroke-width="1.2"/><polygon points="586,52 578,47.5 578,56.5" class="s-txm"/>
+  <text x="600" y="57" class="s-grnf" font-weight="700" font-size="14">1</text>
+  <path d="M344 131 L380 106" class="s-mu" stroke-width="1.2"/>
+  <rect x="380" y="93" width="80" height="26" rx="5" class="s-f" stroke-width="1"/>
+  <text x="420" y="110" text-anchor="middle" class="s-tx" font-size="11.5">u(환불)</text>
+  <text x="420" y="132" text-anchor="middle" class="s-txm" font-size="10.5">가짜 k₁</text>
+  <path d="M460 106 H486" class="s-mu" stroke-width="1.2"/><polygon points="494,106 486,101.5 486,110.5" class="s-txm"/>
+  <rect x="498" y="93" width="62" height="26" rx="13" class="s-bg" stroke-width="1.2"/>
+  <text x="529" y="110" text-anchor="middle" class="s-tx" font-size="11">σ(u·v)</text>
+  <path d="M560 106 H578" class="s-mu" stroke-width="1.2"/><polygon points="586,106 578,101.5 578,110.5" class="s-txm"/>
+  <text x="600" y="111" class="s-redf" font-weight="700" font-size="14">0</text>
+  <path d="M344 131 L380 160" class="s-mu" stroke-width="1.2"/>
+  <rect x="380" y="147" width="80" height="26" rx="5" class="s-f" stroke-width="1"/>
+  <text x="420" y="164" text-anchor="middle" class="s-tx" font-size="11.5">u(오늘)</text>
+  <text x="420" y="186" text-anchor="middle" class="s-txm" font-size="10.5">가짜 k₂</text>
+  <path d="M460 160 H486" class="s-mu" stroke-width="1.2"/><polygon points="494,160 486,155.5 486,164.5" class="s-txm"/>
+  <rect x="498" y="147" width="62" height="26" rx="13" class="s-bg" stroke-width="1.2"/>
+  <text x="529" y="164" text-anchor="middle" class="s-tx" font-size="11">σ(u·v)</text>
+  <path d="M560 160 H578" class="s-mu" stroke-width="1.2"/><polygon points="586,160 578,155.5 578,164.5" class="s-txm"/>
+  <text x="600" y="165" class="s-redf" font-weight="700" font-size="14">0</text>
+  <path d="M344 131 L380 214" class="s-mu" stroke-width="1.2"/>
+  <rect x="380" y="201" width="80" height="26" rx="5" class="s-f" stroke-width="1"/>
+  <text x="420" y="218" text-anchor="middle" class="s-tx" font-size="11.5">u(감독)</text>
+  <text x="420" y="240" text-anchor="middle" class="s-txm" font-size="10.5">가짜 k₃</text>
+  <path d="M460 214 H486" class="s-mu" stroke-width="1.2"/><polygon points="494,214 486,209.5 486,218.5" class="s-txm"/>
+  <rect x="498" y="201" width="62" height="26" rx="13" class="s-bg" stroke-width="1.2"/>
+  <text x="529" y="218" text-anchor="middle" class="s-tx" font-size="11">σ(u·v)</text>
+  <path d="M560 214 H578" class="s-mu" stroke-width="1.2"/><polygon points="586,214 578,209.5 578,218.5" class="s-txm"/>
+  <text x="600" y="219" class="s-redf" font-weight="700" font-size="14">0</text>
+  <text x="620" y="250" text-anchor="end" class="s-txm" font-size="11">정답: 실제 쌍 1, 가짜 쌍 0</text>
+  </g>
+</svg>
+<figcaption>스킵그램 + 네거티브 샘플링. 중심 단어의 입력 벡터 $v_c$와 실제 문맥 단어, 가짜 단어 $K$개의 출력 벡터 $u$의 내적을 시그모이드에 넣어 1 또는 0을 맞힌다. 학습이 끝나면 $W_{\text{in}}$의 행을 단어 벡터로 쓴다.</figcaption>
+</figure>
+<p>10일차의 로지스틱 회귀와 같은 형태라 기울기도 같은 꼴이다. $s_o = \sigma(u_o^\top v_c)$, $s_j = \sigma(u_{k_j}^\top v_c)$라 하면</p>
+<p>$$\frac{\partial L}{\partial v_c} = (s_o - 1)\,u_o + \sum_j s_j\,u_{k_j}, \qquad \frac{\partial L}{\partial u_o} = (s_o - 1)\,v_c, \qquad \frac{\partial L}{\partial u_{k_j}} = s_j\,v_c$$</p>
+<p>실제 쌍은 $u_o$와 $v_c$를 서로 가까워지게, 가짜 쌍은 멀어지게 민다. 같은 문맥 단어들과 자주 짝지어지는 두 단어는 같은 $u$들 쪽으로 끌려가므로 결국 $v$끼리 가까워진다. 분포 가설이 학습 규칙으로 구현된 것이다.</p>
+<div class="box note" data-title="실제 word2vec의 요령"><ul>
+  <li><b>빈번 단어 부표집.</b> "영화", "정말"처럼 너무 흔한 단어는 정보가 적다. 빈도 비율이 $f$인 단어를 확률 $\sqrt{t/f}$(보통 $t = 10^{-4}$)로만 남긴다.</li>
+  <li><b>두 벡터 중 하나만 쓴다.</b> 보통 $W_{\text{in}}$을 단어 벡터로 쓴다. 두 행렬의 합이나 평균을 쓰기도 한다.</li>
+  <li><b>학습률을 선형으로 줄인다.</b> 원래 구현은 쌍 하나씩 SGD로 갱신하며 학습률을 0.025에서 0 근처로 줄인다.</li>
+</ul></div>
+
+<h2 data-min="25" data-kind="practice">구현: 작은 말뭉치로 학습하기</h2>
+<p>분포 가설이 정말 작동하는지 보려고, 단어의 종류(장르, 사람, 대상, 정도 부사, 긍정·부정 평가, 추천·비추천, 시간)를 정해 두고 몇 가지 문장 틀에 무작위로 채운 말뭉치 6,000문장을 만든다. 같은 종류의 단어는 같은 자리에 들어가므로 문맥이 같다. 학습이 이 구조를 찾아내는지 본다.</p>
+<pre class="run"><code>rng = np.random.default_rng(0)
+CAT = {"장르": "액션 공포 코미디 멜로 스릴러 애니 다큐".split(),
+       "사람": "배우 감독 주인공 작가 조연".split(),
+       "대상": "연기 스토리 연출 음악 영상 대사".split(),
+       "부사": "정말 너무 진짜 아주 꽤".split(),
+       "긍정": "재밌다 최고다 훌륭하다 감동적이다 신선하다".split(),
+       "부정": "지루하다 최악이다 뻔하다 유치하다 실망이다".split(),
+       "추천": "추천 강추 또보고싶다".split(),
+       "비추": "환불 비추 돈아깝다".split(),
+       "시간": "오늘 어제 주말에 밤에".split()}
+
+def pick(c):
+    return CAT[c][rng.integers(len(CAT[c]))]
+
+def sentence():
+    adj, rec = ("긍정", "추천") if rng.random() &lt; 0.5 else ("부정", "비추")
+    k = rng.integers(4)
+    if k == 0:
+        return [pick("시간"), "본", pick("장르"), "영화", pick("부사"), pick(adj)]
+    if k == 1:
+        return [pick("사람"), "의", pick("대상"), "이", pick("부사"), pick(adj)]
+    if k == 2:
+        return [pick("장르"), "영화", "는", pick(adj), "그래서", pick(rec)]
+    return [pick("대상"), "이", pick(adj), pick(rec)]
+
+corpus = [sentence() for _ in range(6000)]
+cnt = Counter(w for s in corpus for w in s)
+vocab = sorted(cnt, key=lambda w: -cnt[w])
+w2i = {w: i for i, w in enumerate(vocab)}
+print(len(corpus), "문장,", sum(cnt.values()), "단어,  어휘", len(vocab))
+for s in corpus[:4]:
+    print("  ", " ".join(s))
+</code></pre>
+<p>창 크기 2로 (중심, 문맥) 쌍을 모두 만든 뒤, 128쌍씩 묶어 네거티브 샘플링 손실의 기울기로 두 행렬을 갱신한다. 한 묶음에 같은 단어가 여러 번 나오면 그 행에 기울기가 여러 번 더해져야 하므로 <code>np.add.at</code>을 쓴다(<code>W[idx] -= ...</code>는 중복된 행에 한 번만 적용된다).</p>
+<pre class="run"><code>def make_pairs(ids, win=2):
+    c, o = [], []
+    for s in ids:
+        for i, w in enumerate(s):
+            for j in range(max(0, i - win), min(len(s), i + win + 1)):
+                if j != i:
+                    c.append(w)
+                    o.append(s[j])
+    return np.array(c), np.array(o)
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+def train_sgns(pairs, V, d=16, K=5, epochs=5, lr=0.02, B=128, neg_p=None, seed=0):
+    r = np.random.default_rng(seed)
+    c_all, o_all = pairs
+    W_in, W_out = r.normal(0, 0.1, (V, d)), np.zeros((V, d))
+    for ep in range(epochs):
+        perm, total = r.permutation(len(c_all)), 0.0
+        for s in range(0, len(perm), B):
+            cb, ob = c_all[perm[s:s + B]], o_all[perm[s:s + B]]
+            nb = r.choice(V, size=(len(cb), K), p=neg_p)       # 가짜 문맥 단어
+            vc, uo, un = W_in[cb], W_out[ob], W_out[nb]
+            so = sigmoid((vc * uo).sum(1))                     # 실제 쌍의 확률
+            sn = sigmoid(np.einsum("bkd,bd->bk", un, vc))      # 가짜 쌍의 확률
+            total -= np.log(so + 1e-9).sum() + np.log(1 - sn + 1e-9).sum()
+            g_vc = (so - 1)[:, None] * uo + (sn[..., None] * un).sum(1)
+            np.add.at(W_out, ob, -lr * (so - 1)[:, None] * vc)
+            np.add.at(W_out, nb, -lr * sn[..., None] * vc[:, None, :])
+            np.add.at(W_in, cb, -lr * g_vc)
+        print(f"에폭 {ep + 1}  쌍당 평균 손실 {total / len(c_all):.3f}")
+    return W_in
+
+ids = [[w2i[w] for w in s] for s in corpus]
+pairs = make_pairs(ids)
+freq = np.array([cnt[w] for w in vocab], float)
+neg_p = freq ** 0.75 / (freq ** 0.75).sum()
+t0 = time.perf_counter()
+W = train_sgns(pairs, len(vocab), neg_p=neg_p)
+print(f"쌍 {len(pairs[0]):,}개, {time.perf_counter() - t0:.1f}초")
+</code></pre>
+<p>학습한 벡터를 길이 1로 정규화하면 내적이 곧 코사인 유사도(3일차)다. 단어마다 가장 가까운 단어를 찾고, PCA(4일차)로 2차원에 그린다.</p>
+<pre class="run"><code>Wn = W / np.linalg.norm(W, axis=1, keepdims=True)
+
+def neighbors(q, k=5):
+    sims = Wn @ Wn[w2i[q]]
+    top = np.argsort(-sims)[1:k + 1]
+    return ", ".join(f"{vocab[i]}({sims[i]:.2f})" for i in top)
+
+for q in ["액션", "배우", "연기", "재밌다", "지루하다", "추천", "정말", "오늘"]:
+    print(f"{q:5s} → {neighbors(q)}")
+
+cat_of = {w: c for c, ws in CAT.items() for w in ws}
+words = [w for w in vocab if w in cat_of]
+X = Wn[[w2i[w] for w in words]]
+X = X - X.mean(0)
+P = X @ np.linalg.svd(X, full_matrices=False)[2][:2].T        # 주성분 2개로 투영
+plt.figure(figsize=(6.4, 4.6))
+for k, c in enumerate(CAT):
+    m = [i for i, w in enumerate(words) if cat_of[w] == c]
+    plt.scatter(P[m, 0], P[m, 1], s=18, color=plt.cm.tab10(k), label=c)
+    for i in m:
+        plt.annotate(words[i], P[i], fontsize=8, xytext=(3, 2), textcoords="offset points")
+plt.legend(fontsize=8, ncol=3)
+plt.title("작은 말뭉치로 학습한 단어 벡터 (PCA)")
+plt.show()
+</code></pre>
+<p>같은 종류의 단어끼리 코사인 유사도 0.96 이상으로 뭉쳤다. 모델은 단어의 종류를 한 번도 듣지 않았고, 어떤 단어가 어떤 단어 옆에 나오는지만 보았다. 긍정 평가("재밌다")와 부정 평가("지루하다")는 2차원 그림에서 거의 겹친다. 두 무리 모두 "정말", "그래서" 같은 같은 단어 옆에 나오기 때문이다. 그래도 이웃 목록에서는 같은 무리(0.98 이상)와 반대 무리(0.62)가 구별된다. "추천", "환불"처럼 한쪽 평가와만 함께 나오는 단어가 있어서다. 연습 문제 3에서 이 단서를 없애 본다.</p>
+
+<h2 data-min="20" data-kind="concept">임베딩 공간의 구조</h2>
+<p>실제 말뭉치에서는 어떨까. NSMC의 리뷰 20만 개(학습·평가 세트 전체, 레이블은 쓰지 않음)로 64차원 스킵그램을 학습해 두었다. 어휘는 띄어쓰기 단위로 {{W2V:vocab}}이고, 아래 시각화와 미니 프로젝트에는 그중 빈도가 높은 {{W2V:kept}}개를 쓴다(욕설·비하 표현 제외).</p>
+<div class="viz-mount" data-viz="embedding-space"></div>
+{{TXT:space}}
+<ul>
+  <li><b>유추.</b> 벡터의 차이가 관계를 담기도 한다. 영어 뉴스로 학습한 벡터에서 $v_{\text{king}} - v_{\text{man}} + v_{\text{woman}}$과 가장 가까운 단어가 queen이라는 결과가 유명하다(Mikolov et al., 2013). 다만 이런 관계는 빈도가 충분한 단어에서만, 그리고 일부 관계에서만 잘 성립한다.</li>
+  <li><b>반의어가 가깝다.</b> "재밌다"와 "지루하다"는 같은 자리(평가의 서술어)에 나오므로 벡터가 가깝다. 분포 가설은 "같은 종류"를 찾지 "같은 뜻"을 찾지 않는다. 감성 분류에 그대로 쓰면 이 점이 약점이 된다.</li>
+  <li><b>데이터의 편향을 배운다.</b> 임베딩은 말뭉치에 있는 통계를 그대로 담는다. 직업 단어가 특정 성별 단어와 가깝게 학습되는 등 사회적 편향이 들어간다(Bolukbasi et al., 2016). 임베딩을 쓰는 시스템은 이 편향도 물려받는다.</li>
+</ul>
+
+<h2 data-min="10" data-kind="concept">학습된 임베딩의 활용과 한계</h2>
+<p>미리 학습한 임베딩은 레이블이 적은 과제의 출발점이 된다. 분류 모델의 임베딩 층을 이 값으로 초기화하고(PyTorch의 <code>nn.Embedding.from_pretrained</code>), 고정하거나 함께 미세조정한다. 34일차의 전이학습과 같은 생각이다.</p>
+<ul>
+  <li><b>GloVe</b>(Pennington et al., 2014)는 전체 동시 출현 행렬의 로그를 벡터의 내적으로 근사한다. 세는 방법과 예측하는 방법의 중간이다.</li>
+  <li><b>fastText</b>(Bojanowski et al., 2017)는 단어를 글자 n-gram의 합으로 나타낸다. "재밌었다"를 처음 봐도 "재밌", "었다" 같은 조각의 벡터로 만들 수 있어 활용형이 많은 한국어에 유리하다(38일차의 서브워드와 같은 이유).</li>
+  <li><b>한계: 단어마다 벡터가 하나.</b> "배"는 문맥에 따라 과일, 탈것, 신체 부위지만 벡터는 하나뿐이라 뜻들이 섞인다. 문장 속 문맥에 따라 다른 벡터를 내는 문맥 임베딩(ELMo, BERT)이 이 문제를 풀었고, 7주차의 트랜스포머가 그 바탕이다.</li>
+</ul>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>원-핫은 크고 유사도가 없다. 임베딩 $E$($|V| \times d$)의 행 꺼내기 = 원-핫 × $E$.</li>
+  <li>분포 가설: 비슷한 문맥에 나오는 단어는 비슷한 의미. 문맥 창으로 (중심, 문맥) 쌍을 만든다.</li>
+  <li>스킵그램: 중심 단어로 문맥 단어를 예측. 네거티브 샘플링: 실제 쌍은 1, 가짜 쌍 $K$개는 0으로 맞히는 이진 분류로 바꿔 계산량을 $|V|$에서 $K+1$로 줄인다.</li>
+  <li>임베딩 공간에서는 비슷한 단어가 모이고 일부 관계가 벡터의 차이로 나타나지만, 반의어도 가깝고 데이터의 편향도 담긴다.</li>
+  <li>미리 학습한 임베딩은 초기값으로 쓴다. 단어당 벡터가 하나라 다의어를 구별하지 못하며, 문맥 임베딩이 이를 해결한다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"어휘 크기 5만, 임베딩 차원 128인 nn.Embedding의 파라미터 수는?","o":["128","50,000","6,400,000","50,128"],"a":2,"e":"|V| × d = 50,000 × 128."},
+ {"q":"원-핫 벡터 e_w에 임베딩 행렬 E를 곱한 결과는?","o":["E의 w번째 열","E의 w번째 행","E 전체의 합","0 벡터"],"a":1,"e":"그래서 실제 구현은 곱하지 않고 행을 꺼낸다."},
+ {"q":"창 크기 2일 때 문장 \"A B C D E\"에서 중심 단어 C의 문맥 단어는?","o":["B, D","A, B, D, E","A, E","C"],"a":1,"e":"앞뒤 2개씩."},
+ {"q":"네거티브 샘플링이 줄이는 계산은?","o":["문맥 창의 크기","소프트맥스 분모의 어휘 전체 합","임베딩 차원","말뭉치의 크기"],"a":1,"e":"쌍마다 |V|개 대신 K+1개의 내적만 계산한다."},
+ {"q":"실제 쌍 (c, o)에서 σ(u_o·v_c) = 0.2일 때 v_c의 기울기 중 u_o 항의 계수는?","o":["0.2","−0.8","0.8","−0.2"],"a":1,"e":"(s_o − 1) = −0.8. 경사하강은 v_c를 u_o 쪽으로 0.8 × 학습률만큼 민다."},
+ {"q":"가짜 단어를 빈도의 3/4제곱에 비례해 뽑는 이유는?","o":["계산을 빠르게 하려고","흔한 단어만 뽑히는 것을 줄이고 드문 단어의 몫을 조금 올리려고","드문 단어를 아예 빼려고","정확히 균등하게 뽑으려고"],"a":1,"e":"빈도 그대로와 균등 분포의 중간이다."},
+ {"q":"\"재밌다\"와 \"지루하다\"의 word2vec 벡터가 가까운 이유는?","o":["학습이 덜 되어서","두 단어가 같은 문맥(평가의 서술어 자리)에 나오므로","철자가 비슷해서","감성 레이블을 썼기 때문에"],"a":1,"e":"분포 가설은 같은 종류를 찾지 같은 뜻을 찾지 않는다."},
+ {"q":"word2vec으로 해결하기 어려운 문제는?","o":["비슷한 단어 찾기","다의어(배: 과일/탈것/신체)의 뜻 구별","단어 벡터의 차원 줄이기","원-핫보다 작은 표현"],"a":1,"e":"단어마다 벡터가 하나라 문맥에 따라 바뀌지 않는다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>어휘 2만 개, 차원 100, 가짜 단어 $K = 5$일 때, 쌍 하나의 손실을 계산하는 데 필요한 내적의 개수를 전체 소프트맥스와 네거티브 샘플링에서 각각 구하라.
+    <details class="sol"><summary>풀이</summary><p>전체 소프트맥스는 분모에 어휘 전체가 들어가므로 20,000번(각 100차원)이다. 네거티브 샘플링은 실제 쌍 1번 + 가짜 쌍 5번 = 6번이다. 3,000배 이상 적다.</p></details></li>
+  <li>구현 절의 <code>train_sgns</code>에서 <code>np.add.at</code> 대신 <code>W_in[cb] -= lr * g_vc</code>를 쓰면 무엇이 달라지는가? 작은 말뭉치에서 특히 문제가 되는 이유는?
+    <details class="sol"><summary>풀이</summary><p>팬시 인덱싱으로 대입하면 <code>cb</code>에 같은 단어가 여러 번 있어도 마지막 하나의 갱신만 남는다. 기울기의 합이 아니라 하나만 적용되는 셈이다. 어휘가 49개뿐인 작은 말뭉치에서는 128쌍 묶음 안에 같은 단어가 여러 번 나오는 일이 흔해서 갱신이 크게 줄어든다.</p></details></li>
+  <li>작은 말뭉치의 문장 틀에서 긍정·부정 평가 단어와 추천·비추천 단어를 함께 쓰는 틀(2번, 3번 틀)을 빼고 학습하면 "재밌다"의 이웃은 어떻게 바뀔까? 직접 실행해 확인하라.
+    <details class="sol"><summary>풀이</summary><p>두 틀이 없으면 긍정 평가와 부정 평가가 나오는 자리가 완전히 같아진다(0번, 1번 틀의 마지막 단어). 실행해 보면 "재밌다"의 이웃 9개가 "유치하다(0.99), 지루하다(0.99), 훌륭하다(0.99), 신선하다(0.99), 감동적이다(0.99), 뻔하다(0.99), 최악이다(0.99), 실망이다(0.98), 최고다(0.98)"로, 긍정과 부정이 완전히 섞인다. 문맥으로는 둘을 구별할 단서가 없기 때문이다. 반의어가 가까워지는 이유를 그대로 보여 준다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: word2vec으로 유사 단어 검색과 감성 축 찾기</h2>
+<section class="project" data-title="NSMC 리뷰 20만 개로 학습한 단어 벡터로 유사 단어·유추 검색기를 만들고, 감성 축과 평균 벡터 분류기로 임베딩에 담긴 감성 정보를 확인하기" data-min="45">
+<p class="lead">미리 학습해 둔 NSMC 단어 벡터를 불러와 검색 도구를 만든다. 이어서 레이블 없이 학습한 벡터에 감성 정보가 얼마나 담겼는지 두 가지로 잰다. "최고 − 최악" 방향으로 단어를 줄 세워 보고, 리뷰의 단어 벡터 평균으로 감성 분류기를 학습한다.</p>
+{{PROJECT}}
+</section>

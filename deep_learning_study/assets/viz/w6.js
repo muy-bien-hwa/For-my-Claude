@@ -307,5 +307,141 @@
     draw(); V.onEnv(el, draw);
   });
 
+  /* ===== 6. 단어 임베딩 공간 (NSMC 스킵그램, 39일차) ===== */
+  let W2V = null;
+  function loadW2V() {
+    if (!W2V) W2V = fetch('assets/data/nsmc_w2v.json').then(r => r.json()).then(d => {
+      const raw = atob(d.vec), n = d.words.length, D = d.dim, E = new Float32Array(n * D);
+      for (let i = 0; i < raw.length; i++) { let b = raw.charCodeAt(i); if (b > 127) b -= 256; E[i] = b / 127; }
+      for (let i = 0; i < n; i++) {                       // 양자화 오차를 없애려고 다시 길이 1로
+        let s = 0; for (let k = 0; k < D; k++) s += E[i * D + k] ** 2;
+        s = Math.sqrt(s) || 1; for (let k = 0; k < D; k++) E[i * D + k] /= s;
+      }
+      return Object.assign(d, { E, n, D, idx: new Map(d.words.map((w, i) => [w, i])) });
+    });
+    return W2V;
+  }
+  function nearestWords(M, i, k) {
+    const D = M.D, q = M.E.subarray(i * D, (i + 1) * D), sims = new Float32Array(M.n);
+    for (let j = 0; j < M.n; j++) { let s = 0; const o = j * D; for (let t = 0; t < D; t++) s += M.E[o + t] * q[t]; sims[j] = s; }
+    const top = [];
+    for (let j = 0; j < M.n; j++) {
+      if (j === i) continue;
+      if (top.length < k || sims[j] > top[top.length - 1][1]) {
+        top.push([j, sims[j]]); top.sort((a, b) => b[1] - a[1]); if (top.length > k) top.pop();
+      }
+    }
+    return top;
+  }
+  V.register('embedding-space', el => {
+    const ui = V.shell(el, {
+      title: '단어 임베딩 공간: 비슷한 문맥의 단어가 모인다',
+      desc: 'NSMC 리뷰 20만 개로 학습한 64차원 스킵그램 벡터 중 빈도 상위 단어를 t-SNE로 2차원에 펼쳤다. 색은 그 단어가 긍정 리뷰와 부정 리뷰 중 어디에 더 자주 나왔는지를 레이블로 센 값이다. 벡터 학습에는 레이블을 쓰지 않았다.',
+      how: ['점 하나가 단어 하나다. t-SNE는 가까운 이웃 관계를 보존하도록 펼친 그림이라, 가까운 점은 64차원에서도 대체로 가깝지만 먼 거리와 무리 사이의 위치는 믿기 어렵다.', '파랑은 긍정 리뷰에, 빨강은 부정 리뷰에 더 자주 나온 단어, 회색에 가까울수록 중립이다.', '점을 누르거나 단어를 검색하면 64차원 코사인 유사도로 가장 가까운 단어 8개를 오른쪽에 보이고, 지도에 있는 이웃은 선으로 잇는다.'],
+      try: ['"최고"를 눌러 이웃을 본다. 같은 색끼리 모여 있는지 확인한다.', '"재밌다"와 "지루하다"를 차례로 검색해 이웃에 반대 감성의 단어가 섞이는지 본다(39일차 본문의 반의어 문제).', '"ㅋㅋ", "ㅠㅠ", "배우", "감독", "액션" 같은 단어를 검색해 어떤 단어들이 한 무리를 이루는지 본다.']
+    });
+    const row = ui.row(3);
+    const mapPanel = ui.panel(row, '단어 지도 (t-SNE, 빈도 상위 단어)');
+    mapPanel.style.gridColumn = 'span 2';
+    const cv = ui.canvas(mapPanel, 0, { aspect: .78, maxH: 520, label: '단어 임베딩의 2차원 지도' });
+    const side = ui.panel(row, '가장 가까운 단어 (코사인 유사도)');
+    const list = document.createElement('div'); list.style.cssText = 'font-size:13.5px;line-height:1.9;min-height:120px'; side.appendChild(list);
+    ui.legend(side, [{ color: V.cmapCss('prob', 1), label: '긍정 리뷰에 많음' }, { color: V.cmapCss('prob', .5), label: '중립' }, { color: V.cmapCss('prob', 0), label: '부정 리뷰에 많음' }]);
+    ui.ctrls.style.display = '';
+    const lab = document.createElement('label'); lab.className = 'ctrl';
+    lab.innerHTML = '<span class="cl">단어 검색</span><input type="text" placeholder="예: 최고" style="width:9em" aria-label="단어 검색">';
+    const inp = lab.querySelector('input'); ui.ctrls.appendChild(lab);
+    const quick = ['최고', '재밌다', '지루하다', '배우', 'ㅋㅋ', '눈물'];
+    quick.forEach(w => ui.button({ label: w, onClick: () => { inp.value = w; select(w); } }));
+    let M = null, sel = -1, nbrs = [], hover = -1;
+    const col = (p, a = 1) => V.cmapCss('prob', 1 / (1 + Math.exp(-1.2 * p)), a);
+    const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    function xy(i) { const pad = 26; return [pad + M.map[i][0] * (cv.w - 2 * pad), pad + (1 - M.map[i][1]) * (cv.h - 2 * pad)]; }
+    function select(w) {
+      if (!M) return;
+      const i = M.idx.get(w.trim());
+      if (i === undefined) { list.innerHTML = `<span class="muted">"${esc(w)}"은(는) 이 어휘(빈도 상위 ${M.n.toLocaleString()}개)에 없다.</span>`; sel = -1; nbrs = []; draw(); ui.setRO(''); return; }
+      sel = i; nbrs = nearestWords(M, i, 8);
+      list.innerHTML = `<b>${esc(M.words[i])}</b> <span class="muted">(${M.count[i].toLocaleString()}번)</span><br>` + nbrs.map(([j, s]) =>
+        `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${col(M.polarity[j])};margin-right:6px"></span>${esc(M.words[j])} <span class="muted">${s.toFixed(2)}</span>`).join('<br>');
+      ui.setRO(`"${M.words[i]}"의 극성 log(긍정 수/부정 수) = ${M.polarity[i].toFixed(2)}${i < M.map.length ? '' : ' (지도 밖 단어: 지도에 있는 이웃만 표시)'}`);
+      draw();
+    }
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') select(inp.value); });
+    inp.addEventListener('change', () => select(inp.value));
+    function draw() {
+      const pal = V.pal(); cv.size(); const ctx = cv.ctx;
+      if (!M) { text(ctx, '단어 벡터를 불러오는 중', cv.w / 2, cv.h / 2, { color: pal.muted }); return; }
+      const m = M.map.length, nb = new Set(nbrs.map(n => n[0]));
+      if (sel >= 0 && sel < m) {
+        const [x0, y0] = xy(sel);
+        ctx.strokeStyle = V.rgba(pal.accent, .55); ctx.lineWidth = 1.2;
+        nbrs.forEach(([j]) => { if (j < m) { const [x, y] = xy(j); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x, y); ctx.stroke(); } });
+      }
+      for (let i = 0; i < m; i++) {
+        const [x, y] = xy(i), on = i === sel || nb.has(i);
+        ctx.beginPath(); ctx.arc(x, y, on ? 5 : 3.2, 0, 7); ctx.fillStyle = col(M.polarity[i], sel >= 0 && !on ? .45 : .95); ctx.fill();
+        if (on) { ctx.strokeStyle = pal.text; ctx.lineWidth = 1.2; ctx.stroke(); }
+      }
+      const labelSet = new Set();
+      for (let i = 0; i < Math.min(m, cv.w < 500 ? 25 : 60); i++) labelSet.add(i);
+      for (let i = 0; i < m; i++) if (i === sel || nb.has(i) || i === hover) labelSet.add(i);
+      labelSet.forEach(i => {
+        const [x, y] = xy(i), strong = i === sel || nb.has(i) || i === hover;
+        text(ctx, M.words[i], x + 6, y - 7, { align: 'left', font: strong ? V.FONT_B : '11px "Noto Sans KR", system-ui, sans-serif', color: strong ? pal.text : (sel >= 0 ? pal.muted : pal.text2) });
+      });
+    }
+    cv.drag({
+      down: (x, y) => { if (!M) return; const i = pick(x, y); if (i >= 0) { inp.value = M.words[i]; select(M.words[i]); } },
+      hover: (x, y) => { if (!M) return; const i = x === null ? -1 : pick(x, y); if (i !== hover) { hover = i; draw(); } }
+    });
+    function pick(x, y) {
+      let best = -1, bd = 12 * 12;
+      for (let i = 0; i < M.map.length; i++) { const [px, py] = xy(i), dd = (px - x) ** 2 + (py - y) ** 2; if (dd < bd) { bd = dd; best = i; } }
+      return best;
+    }
+    draw(); V.onEnv(el, draw);
+    loadW2V().then(d => { M = d; inp.value = '최고'; select('최고'); }).catch(() => { list.textContent = '단어 벡터를 불러오지 못했다.'; });
+  });
+
+  /* ===== 7. 어텐션 정렬 (41일차 날짜 변환 모델의 실제 가중치) ===== */
+  const ALIGN = /*ALIGN_DATA*/[]/*END_ALIGN_DATA*/;
+  V.register('alignment', el => {
+    const ui = V.shell(el, {
+      title: '어텐션 정렬: 출력 글자마다 입력의 어디를 보는가',
+      desc: '41일차 미니 프로젝트에서 학습한 날짜 변환 모델(어텐션 있음)의 실제 어텐션 가중치다. 행은 모델이 낸 출력 글자, 열은 입력 글자이고, 칸이 진할수록 그 출력 글자를 낼 때 그 입력 위치에 준 가중치가 크다.',
+      how: ['각 행의 합은 1이다(입력 위치에 대한 소프트맥스 분포). 가중치는 그 글자를 내기 직전의 디코더 상태로 계산한 것이다.', '아래 줄은 고른 출력 글자 하나에 대한 가중치를 입력 문자열 위에 칠한 것이다. 행을 누르거나 위에 올리면 바뀐다.'],
+      try: ['"2024년 3월 5일 화요일"에서 연도 네 자리를 낼 때 입력의 연도 부분을, 월을 낼 때 "3월" 부근을 보는지 확인한다.', '요일이 들어간 입력에서 요일 부분에 가중치가 거의 가지 않는지 본다. 요일은 날짜로 정해지는 중복 정보다.', '두 자리 연도("24.03.05")에서 "20"을 낼 때 어디를 보는지 본다. 입력에 없는 글자를 만들어 내야 한다.']
+    });
+    const cv = ui.canvas(ui.body, 0, { aspect: .5, minH: 260, maxH: 420, label: '어텐션 가중치 히트맵' });
+    const strip = document.createElement('div'); strip.style.cssText = 'margin:10px 2px 2px;font:15px/2 "JetBrains Mono","Noto Sans KR",monospace;white-space:pre-wrap'; ui.body.appendChild(strip);
+    let ex = 0, row = 0;
+    ui.select({ label: '입력', options: ALIGN.map((a, i) => [i, a.src]), value: 0, onChange: v => { ex = +v; row = 0; draw(); } });
+    const L = { left: 44, top: 30 };
+    function geom() {
+      const a = ALIGN[ex], nIn = [...a.src].length, nOut = a.w.length;
+      const cs = Math.min(30, (cv.w - L.left - 10) / nIn, (cv.h - L.top - 10) / nOut);
+      return { a, nIn, nOut, cs };
+    }
+    function draw() {
+      if (!ALIGN.length) return;
+      const pal = V.pal(); cv.size(); const ctx = cv.ctx, { a, nIn, nOut, cs } = geom(), src = [...a.src], outs = [...a.out, '⏎'];
+      for (let r = 0; r < nOut; r++) for (let c = 0; c < nIn; c++) {
+        ctx.fillStyle = V.cmapCss('mag', Math.sqrt(a.w[r][c])); ctx.fillRect(L.left + c * cs, L.top + r * cs, cs - 1, cs - 1);
+      }
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 2; ctx.strokeRect(L.left - 1, L.top + row * cs - 1, nIn * cs + 1, cs + 1);
+      src.forEach((ch, c) => text(ctx, ch === ' ' ? '␣' : ch, L.left + (c + .5) * cs, L.top - 12, { font: cs < 18 ? '10.5px "Noto Sans KR", sans-serif' : V.FONT, color: pal.text2 }));
+      outs.forEach((ch, r) => text(ctx, ch, L.left - 14, L.top + (r + .5) * cs, { font: V.MONO, color: r === row ? pal.accent : pal.text2, bold: r === row }));
+      const w = a.w[row];
+      strip.innerHTML = `<span class="muted" style="font-size:13px">출력 "${outs[row] === '⏎' ? '&lt;eos&gt;' : outs[row]}"를 낼 때: </span>` + src.map((ch, c) =>
+        `<span title="${w[c].toFixed(3)}" style="padding:2px 1px;border-radius:3px;background:${V.cmapCss('mag', Math.sqrt(w[c]))};color:${w[c] > .35 ? (pal.dark ? '#111' : '#fff') : 'inherit'}">${ch === ' ' ? '␣' : ch.replace('<', '&lt;')}</span>`).join('');
+      const top = w.map((v, c) => [v, c]).sort((p, q) => q[0] - p[0]).slice(0, 3);
+      ui.setRO(`출력 "${outs[row] === '⏎' ? '<eos>' : outs[row]}": 가중치가 큰 입력 위치 ` + top.map(([v, c]) => `"${src[c] === ' ' ? '␣' : src[c]}"(${c + 1}번째) ${v.toFixed(2)}`).join(', '));
+    }
+    function pickRow(x, y) { const { nOut, cs } = geom(); const r = Math.floor((y - L.top) / cs); return r >= 0 && r < nOut ? r : -1; }
+    cv.drag({ down: (x, y) => { const r = pickRow(x, y); if (r >= 0) { row = r; draw(); } }, hover: (x, y) => { if (x === null) return; const r = pickRow(x, y); if (r >= 0 && r !== row) { row = r; draw(); } } });
+    draw(); V.onEnv(el, draw);
+  });
+
   V.modsReady.push('w6');
 })();

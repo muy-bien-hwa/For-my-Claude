@@ -1,9 +1,9 @@
 # %% [markdown]
 # # 37일차: LSTM과 GRU
 #
-# 딥러닝 8주 과정 37일차 실습 노트북이다. PyTorch의 `nn.RNN`, `nn.LSTM`, `nn.GRU`의 입출력 형상을 익히고, LSTM 셀을 직접 구현해 `nn.LSTMCell`과 비교한 뒤, "처음 본 기호 기억하기" 과제로 세 모델의 장기 기억 능력을 비교한다.
+# 딥러닝 8주 과정 37일차 실습 노트북이다. PyTorch의 `nn.RNN`, `nn.LSTM`, `nn.GRU`의 입출력 형상을 익히고, LSTM 셀을 직접 구현해 `nn.LSTMCell`과 비교한다. 이어서 "처음 본 기호 기억하기" 과제로 세 모델의 장기 기억 능력을 비교하고, 게이트 편향 초기화가 학습을 어떻게 바꾸는지 확인한다.
 #
-# - **런타임**: CPU로 충분하다(GPU면 더 빠르다). 전체 실행에 CPU에서 10분 안팎 걸린다.
+# - **런타임**: CPU로 충분하다(GPU면 더 빠르다). 전체 실행에 CPU에서 5분 안팎 걸린다.
 # - **그래프**: Colab에는 한글 글꼴이 없어 그래프의 축 이름과 범례는 영어로 쓴다.
 
 # %%
@@ -70,7 +70,7 @@ print("직접 구현과 nn.LSTMCell의 최대 차이: h", (h_me - h_ref).abs().m
 # %% [markdown]
 # ## 3. 장기 기억 과제: 처음 본 기호 맞히기
 #
-# 기호 8개 중 하나씩 무작위로 뽑은 길이 $T$의 시퀀스를 읽고, 마지막에 **첫 번째 기호**가 무엇이었는지 맞힌다. 첫 기호 뒤의 $T-1$개는 정답과 무관한 방해물이다. 찍으면 정확도 12.5%다. 길이를 10, 30, 100으로 늘리며 RNN, GRU, LSTM을 비교한다.
+# 기호 8개 중 하나씩 무작위로 뽑은 길이 $T$의 시퀀스를 읽고, 마지막에 **첫 번째 기호**가 무엇이었는지 맞힌다. 첫 기호 뒤의 $T-1$개는 정답과 무관한 방해물이다. 찍으면 정확도 12.5%다. 길이를 10, 30, 100으로 늘리며 RNN, GRU, LSTM을 PyTorch의 기본 초기화 그대로 비교한다. 학습은 모델마다 1,500스텝(배치 64)이고, 100스텝마다 고정된 평가 시퀀스 1,000개로 정확도를 잰다.
 
 # %%
 N_SYM = 8
@@ -81,22 +81,39 @@ def make_batch(B, T, gen):
     return F.one_hot(x, N_SYM).float(), x[:, 0]
 
 
+def init_gate_bias(rnn, b):
+    """망각(LSTM)·갱신(GRU) 게이트의 편향을 b로 둔다. LSTM은 입력 게이트의 편향을 -b로 둔다."""
+    H = rnn.hidden_size
+    with torch.no_grad():
+        rnn.bias_ih_l0.zero_()
+        rnn.bias_hh_l0.zero_()
+        if isinstance(rnn, nn.LSTM):                          # 게이트 순서 (i, f, g, o)
+            rnn.bias_ih_l0[:H] = -b                           # 입력 게이트: 닫아 둔다
+            rnn.bias_ih_l0[H:2 * H] = b                       # 망각 게이트: 열어 둔다
+        else:                                                 # GRU 게이트 순서 (r, z, n)
+            rnn.bias_ih_l0[H:2 * H] = b                       # 갱신 게이트: 이전 상태 유지
+
+
 class Recaller(nn.Module):
-    def __init__(self, kind, hidden=64):
+    def __init__(self, kind, hidden=64, gate_bias=None):
         super().__init__()
         self.rnn = {"RNN": nn.RNN, "GRU": nn.GRU, "LSTM": nn.LSTM}[kind](N_SYM, hidden, batch_first=True)
         self.head = nn.Linear(hidden, N_SYM)
+        if gate_bias is not None:
+            init_gate_bias(self.rnn, gate_bias)
 
     def forward(self, x):
         out, _ = self.rnn(x)
         return self.head(out[:, -1])                          # 마지막 시점의 은닉 상태로 분류
 
 
-def run(kind, T, steps=1500, B=64, seed=0):
+def run(kind, T, gate_bias=None, steps=1500, B=64, seed=0):
     torch.manual_seed(seed)
     gen = torch.Generator().manual_seed(seed)
-    model = Recaller(kind).to(device)
+    model = Recaller(kind, gate_bias=gate_bias).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=3e-3)
+    xt, yt = make_batch(1000, T, torch.Generator().manual_seed(999))
+    xt, yt = xt.to(device), yt.to(device)
     curve = []
     for step in range(1, steps + 1):
         x, y = make_batch(B, T, gen)
@@ -107,10 +124,14 @@ def run(kind, T, steps=1500, B=64, seed=0):
         opt.step()
         if step % 100 == 0:
             with torch.no_grad():
-                xt, yt = make_batch(1000, T, torch.Generator().manual_seed(999))
-                acc = (model(xt.to(device)).argmax(1).cpu() == yt).float().mean().item()
+                acc = (model(xt).argmax(1) == yt).float().mean().item()
             curve.append((step, acc))
     return model, np.array(curve)
+
+
+def report(label, curve, sec):
+    first = next((int(s) for s, a in curve if a >= 0.9), "-")
+    print(f"{label:28s} 최종 정확도 {curve[-1, 1]:.3f}  (90% 첫 도달 스텝 {first})  {sec:.0f}초")
 
 
 results = {}
@@ -119,9 +140,7 @@ for T in (10, 30, 100):
         t0 = time.perf_counter()
         model, curve = run(kind, T)
         results[(kind, T)] = (model, curve)
-        print(f"T = {T:3d}  {kind:4s}  최종 정확도 {curve[-1, 1]:.3f}  "
-              f"(90% 첫 도달 스텝 {next((int(s) for s, a in curve if a >= 0.9), '-')})  "
-              f"{time.perf_counter() - t0:.0f}초")
+        report(f"T = {T:3d}  {kind}", curve, time.perf_counter() - t0)
 
 # %%
 fig, axs = plt.subplots(1, 3, figsize=(13, 3.4), sharey=True)
@@ -139,48 +158,91 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## 4. LSTM의 게이트 들여다보기
+# ## 4. 게이트 편향 초기화
 #
-# 길이 100에서 학습한 LSTM에 시퀀스 하나를 넣고, 시점마다 망각 게이트와 셀 상태를 기록한다. 첫 기호를 셀 상태에 담아 두고 100시점 동안 지키는 유닛을 찾는다.
+# 게이트가 있어도 기본 초기화에서는 망각 게이트의 편향이 0 근처라 $f \approx \sigma(0) = 0.5$다. 셀 상태에 담긴 정보와 그 기울기는 한 시점마다 절반으로 줄어 30시점이면 $0.5^{29} \approx 2 \times 10^{-9}$이 된다. 첫 기호를 기억하면 좋다는 신호가 첫 시점까지 거의 전해지지 않는다.
+#
+# 망각 게이트의 편향을 $b$로 두면 처음부터 $f = \sigma(b)$이고, 기억이 $1/e$로 줄 때까지 걸리는 시간은 약 $1/(1 - f) = 1 + e^{b}$시점이다. $b = 4$이면 약 56시점이다. 기억해야 할 길이 $T$에 맞춰 $b \approx \ln T$로 두는 것이 chrono 초기화(Tallec & Ollivier, 2018)의 생각이다. LSTM은 입력 게이트가 따로 있어서, 망각 게이트만 열면 방해물이 셀 상태에 계속 쌓인다. 그래서 입력 게이트의 편향은 $-b$로 두어 처음에는 거의 닫아 둔다. GRU는 갱신 게이트 $z$ 하나가 "이전 상태를 남길 비율 $z$"와 "새 후보를 받을 비율 $1 - z$"를 함께 정하므로 편향 하나로 충분하다.
+#
+# 길이 100에서 $b = 4$로 초기화한 GRU와 LSTM을 학습한다.
 
 # %%
-lstm_model = results[("LSTM", 100)][0].cpu()
+for kind in ("GRU", "LSTM"):
+    t0 = time.perf_counter()
+    model, curve = run(kind, 100, gate_bias=4.0)
+    results[(kind + "+b", 100)] = (model, curve)
+    report(f"T = 100  {kind} (게이트 편향 4)", curve, time.perf_counter() - t0)
+
+plt.figure(figsize=(6, 3.4))
+for key, c, ls in [(("RNN", 100), "tab:red", "-"), (("GRU", 100), "tab:green", ":"), (("LSTM", 100), "tab:blue", ":"),
+                   (("GRU+b", 100), "tab:green", "-"), (("LSTM+b", 100), "tab:blue", "-")]:
+    cur = results[key][1]
+    label = key[0].replace("+b", " (gate bias 4)") if "+b" in key[0] else key[0] + " (default)"
+    plt.plot(cur[:, 0], cur[:, 1], color=c, ls=ls, label=label)
+plt.axhline(1 / N_SYM, color="gray", ls=":")
+plt.title("T = 100")
+plt.xlabel("step")
+plt.ylabel("accuracy")
+plt.legend(fontsize=8)
+plt.grid(alpha=.3)
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ## 5. LSTM의 게이트 들여다보기
+#
+# 게이트 편향을 초기화해 길이 100을 학습한 LSTM에 평가 시퀀스 1,000개를 넣고 시점마다 셀 상태와 게이트를 기록한다. 마지막 시점의 셀 상태 $c_{100}$의 분산 가운데 첫 기호로 설명되는 비율이 가장 큰 유닛을 "기억 유닛"으로 보고, 그 유닛의 셀 상태와 게이트가 100시점 동안 어떻게 움직이는지 본다.
+
+# %%
+lstm_model = results[("LSTM+b", 100)][0].cpu()
 W_ih, W_hh = lstm_model.rnn.weight_ih_l0, lstm_model.rnn.weight_hh_l0
 b_ih, b_hh = lstm_model.rnn.bias_ih_l0, lstm_model.rnn.bias_hh_l0
-x, y = make_batch(8, 100, torch.Generator().manual_seed(5))
+x, y = make_batch(1000, 100, torch.Generator().manual_seed(999))
 H = W_hh.shape[1]
-h, c = torch.zeros(8, H), torch.zeros(8, H)
-fs, cs = [], []
+h, c = torch.zeros(1000, H), torch.zeros(1000, H)
+cs, fs, ins = [], [], []
 with torch.no_grad():
     for t in range(100):
         z = x[:, t] @ W_ih.T + b_ih + h @ W_hh.T + b_hh
         i, f, g, o = z.chunk(4, dim=1)
-        f = torch.sigmoid(f)
-        c = f * c + torch.sigmoid(i) * torch.tanh(g)
-        h = torch.sigmoid(o) * torch.tanh(c)
-        fs.append(f)
+        i, f, g, o = torch.sigmoid(i), torch.sigmoid(f), torch.tanh(g), torch.sigmoid(o)
+        c = f * c + i * g
+        h = o * torch.tanh(c)
         cs.append(c)
-fs, cs = torch.stack(fs, 1), torch.stack(cs, 1)                # (8, 100, H)
-f_mean = fs[:, 1:].mean(dim=(0, 1))                           # 유닛별 평균 망각 게이트 (첫 시점 제외)
-keep = f_mean.argsort(descending=True)[:5]
-print("망각 게이트 평균이 가장 큰 유닛 5개:", keep.tolist(), " 평균값", f_mean[keep].numpy().round(3))
-print("전체 유닛의 망각 게이트 평균:", f_mean.mean().item())
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.2))
-for u in keep[:3]:
-    a1.plot(cs[0, :, u].numpy(), label=f"unit {u.item()}")
-    a2.plot(fs[0, :, u].numpy(), label=f"unit {u.item()}")
-a1.set_title("cell state (sequence 0)")
-a2.set_title("forget gate (sequence 0)")
+        fs.append(f)
+        ins.append(i)
+cs, fs, ins = torch.stack(cs, 1), torch.stack(fs, 1), torch.stack(ins, 1)   # (1000, 100, H)
+cT = cs[:, -1]
+means = torch.stack([cT[y == k].mean(0) for k in range(N_SYM)])             # 첫 기호별 평균 (8, H)
+explained = means.var(0, unbiased=False) / cT.var(0, unbiased=False)        # 첫 기호로 설명되는 분산 비율
+order = explained.argsort(descending=True)
+u = order[0].item()
+print("첫 기호로 설명되는 분산 비율이 큰 유닛:", order[:5].tolist(), explained[order[:5]].numpy().round(2))
+print(f"유닛 {u}: 2시점 이후 망각 게이트 평균 {fs[:, 1:, u].mean():.3f},  입력 게이트 평균 {ins[:, 1:, u].mean():.3f}")
+print(f"         첫 시점의 입력 게이트 평균 {ins[:, 0, u].mean():.3f}")
+print(f"전체 유닛의 망각 게이트 평균 {fs[:, 1:].mean():.3f},  입력 게이트 평균 {ins[:, 1:].mean():.3f}")
+
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.4))
+for k in range(N_SYM):
+    idx = (y == k).nonzero()[0, 0]
+    a1.plot(cs[idx, :, u].numpy(), color=plt.cm.tab10(k), lw=1.2, label=f"first = {k}")
+a1.set_title(f"cell state of unit {u} (one sequence per first symbol)")
+a1.set_xlabel("time step")
+a1.legend(fontsize=7, ncol=2)
+a2.plot(fs[:, :, u].mean(0).numpy(), label="forget gate f")
+a2.plot(ins[:, :, u].mean(0).numpy(), label="input gate i")
+a2.set_ylim(-0.05, 1.05)
+a2.set_title(f"gates of unit {u} (mean over 1000 sequences)")
+a2.set_xlabel("time step")
+a2.legend(fontsize=8)
 for a in (a1, a2):
-    a.set_xlabel("time step")
-    a.legend(fontsize=8)
     a.grid(alpha=.3)
 plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## 5. 연습
+# ## 6. 연습
 #
-# 1. 은닉 크기를 16으로 줄이면 길이 100에서 LSTM과 GRU의 학습이 어떻게 달라지는가?
-# 2. RNN의 학습률을 1e-3으로 낮추거나 스텝을 3,000으로 늘려도 길이 100을 풀지 못하는지 확인하라.
-# 3. 과제를 "첫 기호" 대신 "열 번째 기호"로 바꾸면 RNN의 정확도는 어떻게 되는가? 그 이유는?
+# 1. 게이트 편향을 0, 2, 4, 6으로 바꿔 길이 100에서 GRU의 학습이 어떻게 달라지는지 비교하라. $1 + e^{b}$와 과제 길이의 관계로 설명하라.
+# 2. LSTM에서 입력 게이트의 편향은 0으로 두고 망각 게이트의 편향만 4로 두면 어떻게 되는가? `init_gate_bias`를 고쳐 확인하라.
+# 3. GRU는 갱신 게이트의 편향 하나만 4로 두었는데도 LSTM의 "망각 4, 입력 −4"와 비슷하게 학습했다. GRU의 갱신식 $h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$로 그 이유를 설명하라.
