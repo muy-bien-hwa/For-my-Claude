@@ -170,7 +170,70 @@ print("투영한 토큰 수:", proj_slow, "→", proj_fast)
 <section class="project" data-title="40일차와 같은 데이터로 음절 단위 GPT를 처음부터 학습하고 LSTM과 비교하기" data-min="55">
 <p class="lead">40일차와 같은 리뷰 10만 개, 같은 어휘, 같은 에폭 수로 GPT를 학습한다. 파라미터 수도 LSTM과 비슷하게 맞춰 구조의 차이만 비교한다.</p>
 <p><a class="colab" data-nb="d45_mini_gpt.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<ol class="steps">
+  <li><b>조건 맞추기.</b> 40일차와 같은 리뷰(학습 104,952개, 검증 5,000개), 같은 음절 어휘 1,635개, 같은 3에폭과 배치 128을 쓴다. GPT는 5층, 256차원, 헤드 8개로 파라미터가 440만 개이고 LSTM은 446만 개다.</li>
+  <li><b>학습 전 점검.</b> 25번 위치의 토큰을 바꾸면 0~24번 위치의 로짓은 정확히 0만큼 변하고 25번부터는 최대 1.38 변한다. 초기 손실은 7.374로 $\ln 1635 = 7.399$와 거의 같다. 두 점검을 통과한 뒤에 학습을 시작한다.</li>
+  <li><b>학습.</b>
+<figure class="fig">
+<svg viewBox="0 0 640 230" width="640" role="img" aria-label="에폭별 검증 퍼플렉서티: GPT가 LSTM보다 낮다">
+  <g font-size="12">
+  <line x1="62" y1="184.0" x2="624" y2="184.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="188.0" text-anchor="end" class="s-txm" font-size="11">14</text>
+  <line x1="62" y1="141.5" x2="624" y2="141.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="145.5" text-anchor="end" class="s-txm" font-size="11">17</text>
+  <line x1="62" y1="99.0" x2="624" y2="99.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="103.0" text-anchor="end" class="s-txm" font-size="11">20</text>
+  <line x1="62" y1="56.5" x2="624" y2="56.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="60.5" text-anchor="end" class="s-txm" font-size="11">23</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">26</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="184" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="200" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="184" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="200" text-anchor="middle" class="s-txm" font-size="11">2</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="184" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="200" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <rect x="62" y="14" width="562" height="170" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,35.2 343.0,110.3 624.0,120.2" class="s-red" stroke-width="2" fill="none"/>
+  <g class="s-redf"><circle cx="62.0" cy="35.2" r="2.6"/><circle cx="343.0" cy="110.3" r="2.6"/><circle cx="624.0" cy="120.2" r="2.6"/></g>
+  <polyline points="62.0,79.9 343.0,155.4 624.0,169.3" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="79.9" r="2.6"/><circle cx="343.0" cy="155.4" r="2.6"/><circle cx="624.0" cy="169.3" r="2.6"/></g>
+  <rect x="485.3" y="18" width="124.7" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="491.3" y1="30" x2="515.3" y2="30" class="s-red" stroke-width="2"/>
+  <text x="521.3" y="34" class="s-tx" font-size="11">LSTM (40일차)</text>
+  <line x1="491.3" y1="48" x2="515.3" y2="48" class="s-ac" stroke-width="2"/>
+  <text x="521.3" y="52" class="s-tx" font-size="11">GPT</text>
+  <text x="343.0" y="222" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="99.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 99.0)">검증 퍼플렉서티</text>
+  </g>
+</svg>
+<figcaption>같은 데이터와 거의 같은 파라미터 수로 학습한 두 언어 모델. 세 에폭 모두 GPT가 낮다.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>모델</th><th>파라미터</th><th>검증 퍼플렉서티 (1 / 2 / 3에폭)</th><th>생성 모델로 감성 분류</th></tr></thead>
+  <tbody><tr><td>바이그램 (40일차)</td><td>-</td><td>30.4</td><td>-</td></tr><tr><td>2층 LSTM (40일차)</td><td>4,464,099</td><td>24.5 / 19.2 / 18.5</td><td>81.9%</td></tr><tr><td><b>GPT</b></td><td>4,400,640</td><td>21.4 / 16.0 / <b>15.0</b></td><td><b>83.8%</b></td></tr></tbody>
+</table>
+<p>음절 하나를 고를 때 헤매는 후보가 평균 18.5개에서 15.0개로 줄었다. 손실로는 $\ln 18.52 - \ln 15.04 = 0.21$만큼 낮다. 리뷰는 짧아서(평균 31자) 먼 과거를 기억하는 능력의 차이가 크게 드러나는 데이터가 아닌데도 차이가 뚜렷하다. 분류를 위한 학습을 따로 하지 않고 두 감성 토큰의 로그 확률만 비교해도 검증 리뷰 2,000개의 83.8%를 맞힌다.</p></li>
+  <li><b>생성.</b> top-p 0.9로 조건마다 시드 두 개씩 생성한 결과 전부다.
+<table>
+  <thead><tr><th>앞부분</th><th>감성 조건</th><th>생성 결과</th></tr></thead>
+  <tbody><tr><td style="white-space:nowrap">이 영화</td><td>긍정</td><td>이 영화를 이런 게 미니없는 감동적이다<br>이 영화 정말 대단한영화.. 명작이다</td></tr><tr><td style="white-space:nowrap"></td><td>부정</td><td>이 영화를 왜 만드냐. 이 식스도 영화의 개도 별로 ,,<br>이 영화 만들 수 있다 마이블에서 안나오니</td></tr><tr><td style="white-space:nowrap">배우들 연기</td><td>긍정</td><td>배우들 연기도 잘한듯 ㅎㅎ 몰입도가 되고 많은 영화다<br>배우들 연기력이 좋았다</td></tr><tr><td style="white-space:nowrap"></td><td>부정</td><td>배우들 연기도 이런 게 배리 너무 잘 모르겠다.<br>배우들 연기력이 못하네요. 마이블에서 안나오니 생각만 만들었어요.</td></tr><tr><td style="white-space:nowrap">스토리가</td><td>긍정</td><td>스토리가 너무 재밌었어요. 너무 감동적이고 특히 엄청나게 웃으면서 즐겁게 봤습니다<br>스토리가 좋다 대충 마지막엔 명작</td></tr><tr><td style="white-space:nowrap"></td><td>부정</td><td>스토리가 너무 연기 배경이 너무 어색하고 개노답.. ,,<br>스토리가 지루함. 장난 마이블에서 안나오면 생각만 만들었어..</td></tr></tbody>
+</table>
+<p>40일차의 LSTM보다 끝까지 말이 되는 문장이 늘었다("스토리가 너무 재밌었어요. 너무 감동적이고 특히 엄청나게 웃으면서 즐겁게 봤습니다"). 감성 조건도 대부분 지킨다. 그러나 "미니없는", "마이블"처럼 없는 말도 여전히 만든다. 음절을 하나씩 고르는 모델은 단어를 모른다. 49일차 프로젝트에서 BPE 토큰으로 바꿔 본다.</p></li>
+  <li><b>KV 캐시.</b> 캐시를 쓴 생성과 쓰지 않은 생성의 결과가 시드 10개에서 모두 같았다. 걸린 시간은 다음과 같다.
+<table>
+  <thead><tr><th>생성한 길이</th><th>캐시 없음</th><th>캐시 있음</th><th>빨라진 정도</th></tr></thead>
+  <tbody><tr><td>16</td><td>27 ms</td><td>17 ms</td><td>1.6배</td></tr><tr><td>64</td><td>179 ms</td><td>71 ms</td><td>2.5배</td></tr><tr><td>128</td><td>536 ms</td><td>195 ms</td><td>2.8배</td></tr></tbody>
+</table>
+<p>처리하는 토큰의 수는 길이 128에서 8,256개와 128개로 64배 차이가 나지만 시간은 2.8배 차이에 그친다. 이렇게 작은 모델에서는 층을 호출하는 고정 비용이 대부분이라, 토큰 하나를 처리하나 백 개를 한꺼번에 처리하나 시간이 크게 다르지 않다. 모델과 문맥이 커질수록 이득이 계산량의 비에 가까워진다.</p></li>
+  <li><b>헤드는 어디를 보는가.</b> 검증 리뷰로 헤드마다 "바로 앞 토큰", "맨 앞의 감성 토큰", "자기 자신"에 준 가중치의 평균을 잰다.
+<table>
+  <thead><tr><th>헤드</th><th>바로 앞</th><th>감성 토큰</th><th>자기 자신</th><th>해석</th></tr></thead>
+  <tbody><tr><td>1층 1번</td><td><b>0.85</b></td><td>0.09</td><td>0.01</td><td>거의 항상 바로 앞 음절만 본다. 바이그램과 같은 역할</td></tr><tr><td>3층 5번</td><td>0.06</td><td><b>0.40</b></td><td>0.09</td><td>글의 어디에서든 맨 앞의 감성 토큰을 확인한다</td></tr><tr><td>2층 3번</td><td>0.09</td><td><b>0.34</b></td><td>0.07</td><td>위와 같다</td></tr><tr><td>5층 평균</td><td>0.10</td><td>0.12</td><td>0.08</td><td>특정한 자리에 몰리지 않는다</td></tr></tbody>
+</table>
+<p>시키지 않았는데도 헤드들이 일을 나눠 맡았다. 첫 층은 이웃한 음절을 묶어 표현을 만들고, 중간 층의 몇몇 헤드는 글 전체의 감성을 기억하는 일을 한다. LSTM은 감성 토큰의 정보를 상태에 실어 끝까지 날라야 했지만, GPT는 필요할 때마다 맨 앞을 직접 본다.</p></li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 생성 결과는 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(학습은 bfloat16 혼합 정밀도)로 약 19분 걸렸다. 두 모델을 시드 하나씩으로 비교한 값이고, 캐시의 시간은 다른 작업이 함께 돌던 컴퓨터에서 쟀다.</p></div>
 </section>
 
 <h2 data-min="5" data-kind="review">정리</h2>

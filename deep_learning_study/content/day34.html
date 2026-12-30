@@ -152,12 +152,12 @@ for name, p in model.named_parameters():                    # 특징 추출: 머
 <table>
   <thead><tr><th>방법</th><th>학습하는 파라미터</th><th>증강</th><th>검증 정확도</th></tr></thead>
   <tbody>
-    <tr><td>처음부터 학습 (30에폭)</td><td>1,123만</td><td>자르기 + 뒤집기</td><td>45.0%</td></tr>
-    <tr><td>특징 추출 (마지막 층만)</td><td>5만 2천</td><td>자르기 + 뒤집기</td><td>79.9%</td></tr>
-    <tr><td><b>미세조정, 차등 학습률</b></td><td>1,123만</td><td>자르기 + 뒤집기</td><td><b>92.7%</b></td></tr>
-    <tr><td>미세조정, 모든 층 같은 학습률</td><td>1,123만</td><td>자르기 + 뒤집기</td><td>91.9%</td></tr>
+    <tr><td>처음부터 학습 (30에폭)</td><td>1,123만</td><td>자르기 + 뒤집기 + 색</td><td>45.0%</td></tr>
+    <tr><td>특징 추출 (마지막 층만)</td><td>5만 2천</td><td>자르기 + 뒤집기 + 색</td><td>79.9%</td></tr>
+    <tr><td><b>미세조정, 차등 학습률</b></td><td>1,123만</td><td>자르기 + 뒤집기 + 색</td><td><b>92.7%</b></td></tr>
+    <tr><td>미세조정, 모든 층 같은 학습률</td><td>1,123만</td><td>자르기 + 뒤집기 + 색</td><td>91.9%</td></tr>
     <tr><td>미세조정, 증강 없음</td><td>1,123만</td><td>없음</td><td>89.3%</td></tr>
-    <tr><td>미세조정 + CutMix</td><td>1,123만</td><td>자르기 + 뒤집기 + CutMix</td><td>90.7%</td></tr>
+    <tr><td>미세조정 + CutMix</td><td>1,123만</td><td>자르기 + 뒤집기 + 색 + CutMix</td><td>90.7%</td></tr>
   </tbody>
 </table>
 <figure class="fig">
