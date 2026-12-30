@@ -1,0 +1,144 @@
+<ul class="goals">
+  <li>가설을 세우고 한 번에 하나씩 바꾸는 실험 고리로 모델을 개선할 수 있다.</li>
+  <li>평가 세트를 한 번만 써서 신뢰구간과 유의성을 함께 보고할 수 있다.</li>
+  <li>오류를 유형으로 나누어 다음에 할 일을 정할 수 있다.</li>
+  <li>다른 사람이 읽고 다시 해 볼 수 있는 보고서를 쓸 수 있다.</li>
+</ul>
+
+<h2 data-min="10" data-kind="review">프로젝트 개요</h2>
+<p>어제 만든 베이스라인에서 출발해 모델을 개선하고, 평가하고, 보고서로 마무리한다. 예시 프로젝트는 "레이블이 2,000개뿐일 때의 감성 분류"다. 같은 노트북의 4~7단계가 오늘의 범위다.</p>
+<div class="flow"><div>가설</div><div>하나만 바꿔<br>실험</div><div>기록하고<br>비교</div><div class="hl">틀린 예<br>들여다보기</div><div>다음 가설</div></div>
+<p><a class="colab" data-nb="capstone_template.ipynb">Colab에서 노트북 열기</a></p>
+{{RES:note}}
+<h3>완료 기준</h3>
+<ul class="checklist" data-id="w8-project">
+  <li>가설을 적고 실험을 세 번 이상 했다. 실험마다 하나만 바꾸었다.</li>
+  <li>모든 실험이 기록 파일에 한 줄씩 남아 있다.</li>
+  <li>검증 점수로 최종 모델을 고르고, 평가 세트는 한 번만 썼다.</li>
+  <li>평가 점수를 신뢰구간과 함께 적고, 베이스라인과의 차이가 우연인지 검정했다.</li>
+  <li>틀린 예를 유형별로 나누고, 어떤 조건에서 약한지 표로 정리했다.</li>
+  <li>보고서에 문제, 방법, 결과, 한계, 다음 단계를 적었다.</li>
+  <li>다른 사람이 노트북을 처음부터 실행해 같은 결론을 얻을 수 있다.</li>
+</ul>
+
+<h2 data-min="50" data-kind="project">1단계: 개선 실험</h2>
+<p>무엇을 바꿀지는 현재 모델이 <b>왜</b> 틀리는지에서 나온다. 학습 점수와 검증 점수를 함께 보면 방향이 정해진다(26일차).</p>
+<table>
+  <thead><tr><th>증상</th><th>뜻</th><th>시도할 것</th></tr></thead>
+  <tbody>
+    <tr><td>학습 점수도 낮다</td><td>과소적합</td><td>더 큰 모델, 더 긴 학습, 더 나은 특징</td></tr>
+    <tr><td>학습은 높고 검증은 낮다</td><td>과적합</td><td>데이터 추가, 증강, 규제, <b>사전학습</b></td></tr>
+    <tr><td>둘 다 높은데 실제 사용에서 낮다</td><td>분포의 차이</td><td>평가 데이터를 실제와 비슷하게 다시 만들기</td></tr>
+    <tr><td>학습 곡선이 계속 오른다</td><td>데이터 부족</td><td>레이블을 더 모으기, 레이블 없는 데이터 쓰기</td></tr>
+  </tbody>
+</table>
+<h3>예시 프로젝트의 가설</h3>
+<p>레이블은 2,000개뿐이지만 레이블 없는 리뷰는 10만 개 있다. 46일차의 원리를 직접 써 본다. <b>레이블 없는 리뷰로 언어 모델을 먼저 학습하면, 그 가중치에서 출발한 신경망은 레이블 2,000개로도 TF-IDF를 넘을 것이다.</b> 모델은 45일차의 GPT를 작게 만든 것(4층, 256차원)에 분류 머리를 붙인 것이다. 구조와 미세조정 설정은 그대로 두고 <b>출발점만</b> 바꿔 비교한다.</p>
+<pre><code class="language-python">class ReviewModel(nn.Module):
+    """언어 모델 머리(lm)와 분류 머리(cls)를 함께 가진 작은 GPT"""
+    def lm(self, x):                                          # 사전학습: 다음 음절 맞히기
+        return self.hidden(x) @ self.tok.weight.T
+
+    def forward(self, x):                                     # 미세조정: 긍정 로짓
+        m = (x != PAD).unsqueeze(-1)
+        return self.cls((self.hidden(x) * m).sum(1) / m.sum(1)).squeeze(1)</code></pre>
+{{RES:experiments}}
+
+<h2 data-min="25" data-kind="project">2단계: 최종 평가</h2>
+<p>검증 점수가 가장 높은 설정 하나를 고르고 평가 세트를 한 번 쓴다. 숫자 하나가 아니라 구간으로 말한다. 평가 표본을 복원 추출해 정확도를 다시 재는 일을 2,000번 반복하면(부트스트랩) 그 2.5%와 97.5% 지점이 95% 신뢰구간이다.</p>
+<p>두 모델의 차이는 같은 표본끼리 짝지어 비교한다. 두 모델에 실제로 차이가 없다면, 표본마다 어느 모델의 답인지 이름표를 바꿔도 결과가 비슷해야 한다. 이름표를 무작위로 바꾸는 일을 10,000번 해서, 관찰한 차이만큼 큰 차이가 나오는 비율이 p값이다(순열 검정).</p>
+<pre class="run"><code>import numpy as np
+
+rng = np.random.default_rng(0)
+# 가상의 예: 같은 평가 표본 1,000개에 대한 두 모델의 정답 여부
+base = rng.random(1000) &lt; 0.80
+new = np.where(rng.random(1000) &lt; 0.90, base, rng.random(1000) &lt; 0.95)    # 대부분 같은 답
+
+def bootstrap_ci(ok, B=2000):
+    idx = rng.integers(0, len(ok), (B, len(ok)))
+    return np.percentile(ok[idx].mean(1), [2.5, 97.5])
+
+def paired_test(a, b, B=10000):
+    """짝지은 순열 검정: 표본마다 두 모델의 이름표를 무작위로 바꾼다"""
+    d = a.astype(int) - b.astype(int)
+    d = d[d != 0]                                             # 둘이 같은 표본은 영향이 없다
+    flips = rng.choice([-1, 1], (B, len(d)))
+    return np.mean(np.abs((flips * d).sum(1)) &gt;= abs(d.sum())), len(d)
+
+for name, ok in (("기존", base), ("새 모델", new)):
+    lo, hi = bootstrap_ci(ok)
+    print(f"{name:5s} 정확도 {ok.mean():.3f}  95% 신뢰구간 [{lo:.3f}, {hi:.3f}]")
+p, n = paired_test(new, base)
+print(f"차이 {new.mean() - base.mean():+.3f},  답이 갈린 표본 {n}개,  p = {p:.4f}")
+</code></pre>
+<p>두 신뢰구간이 겹치는데도 짝지은 검정에서는 차이가 뚜렷할 수 있다. 두 모델이 같은 표본에서 함께 맞고 함께 틀리는 부분을 빼고 비교하기 때문이다.</p>
+{{RES:test}}
+
+<h2 data-min="30" data-kind="project">3단계: 오류 분석</h2>
+<p>점수 하나에는 무엇을 고쳐야 하는지가 들어 있지 않다. <dfn data-t="error-analysis">오류 분석</dfn>은 틀린 예를 직접 읽고 유형으로 나누어, 가장 많은 오류를 만드는 원인을 찾는 일이다.</p>
+<ol class="steps">
+  <li><b>구간별 점수.</b> 길이, 클래스, 확신도처럼 의심되는 조건으로 나누어 점수를 비교한다.</li>
+  <li><b>틀린 예 읽기.</b> 50개쯤 읽으며 떠오르는 유형을 적고, 다 읽은 뒤 유형별로 센다. 하나의 예가 여러 유형에 들어도 된다.</li>
+  <li><b>고쳤을 때의 이득.</b> 오류가 100개이고 그중 "부정어" 유형이 8개라면, 그 문제를 완벽히 풀어도 오류는 8%만 준다. 많은 유형부터 고친다.</li>
+  <li><b>레이블 의심.</b> 모델이 아주 확신하고 틀린 예에는 레이블이 잘못된 것이 섞여 있다.</li>
+</ol>
+{{RES:errors}}
+
+<h2 data-min="25" data-kind="project">4단계: 보고서</h2>
+<p>한두 쪽이면 충분하다. 읽는 사람이 결론을 먼저 알 수 있게 쓴다.</p>
+<table>
+  <thead><tr><th>절</th><th>내용</th><th>흔한 실수</th></tr></thead>
+  <tbody>
+    <tr><td>요약</td><td>문제, 방법, 결과를 세 문장으로</td><td>결과의 숫자가 없다</td></tr>
+    <tr><td>문제와 데이터</td><td>정의서의 핵심, 데이터의 출처·크기·분할</td><td>평가 세트를 어떻게 만들었는지 빠뜨린다</td></tr>
+    <tr><td>방법</td><td>최종 모델과 그것을 고른 근거</td><td>해 본 순서대로 모두 적는다</td></tr>
+    <tr><td>결과</td><td>베이스라인과 함께 표 하나, 신뢰구간</td><td>가장 좋은 시드의 점수만 적는다</td></tr>
+    <tr><td>오류와 한계</td><td>어디서 틀리는가, 어떤 용도에 쓰면 안 되는가</td><td>한계를 적지 않는다</td></tr>
+    <tr><td>다음 단계</td><td>시간이 더 있다면 할 일 세 가지와 그 이유</td><td>"더 큰 모델을 쓴다"로 끝낸다</td></tr>
+    <tr><td>재현</td><td>노트북 주소, 실행 시간, 시드, 라이브러리 버전</td><td>직접 다시 실행해 보지 않는다</td></tr>
+  </tbody>
+</table>
+{{RES:report}}
+
+<h2 data-min="35" data-kind="review">8주를 마치며</h2>
+<p>1주차의 벡터와 미분에서 시작해 직접 만든 언어 모델과 그림을 그리는 모델까지 왔다. 겉모습은 달라도 모든 모델의 뼈대는 같다.</p>
+<div class="flow"><div><b>표현</b><br>데이터를<br>텐서로</div><div><b>모델</b><br>미분 가능한<br>함수</div><div><b>손실</b><br>원하는 것을<br>숫자로</div><div class="hl"><b>최적화</b><br>역전파와<br>경사하강</div><div><b>평가</b><br>처음 보는<br>데이터로</div></div>
+<table>
+  <thead><tr><th>주차</th><th>남길 한 문장</th></tr></thead>
+  <tbody>
+    <tr><td>1. 수학과 도구</td><td>그래디언트는 손실이 가장 빠르게 커지는 방향이고, 우리는 반대로 간다.</td></tr>
+    <tr><td>2. 머신러닝의 기초</td><td>처음 보는 데이터에서의 성능만이 진짜 성능이다.</td></tr>
+    <tr><td>3. 신경망의 원리</td><td>역전파는 연쇄법칙을 뒤에서부터 한 번 훑는 것이다.</td></tr>
+    <tr><td>4. 학습의 기술</td><td>초기화, 정규화, 학습률은 기울기가 살아서 흐르게 하는 장치다.</td></tr>
+    <tr><td>5. CNN</td><td>구조에 담은 가정이 데이터를 아낀다.</td></tr>
+    <tr><td>6. 시퀀스</td><td>순서를 다루는 문제의 핵심은 먼 과거의 정보를 잃지 않는 것이다.</td></tr>
+    <tr><td>7. 트랜스포머</td><td>필요한 곳을 직접 보게 하고, 크게 만들고, 많이 읽힌다.</td></tr>
+    <tr><td>8. 생성과 실전</td><td>모델은 정해진 비용 안에서 쓸모가 있어야 하고, 쓸모는 재어야 안다.</td></tr>
+  </tbody>
+</table>
+<h3>다음에 공부할 것</h3>
+<table>
+  <thead><tr><th>방향</th><th>이어서 할 일</th></tr></thead>
+  <tbody>
+    <tr><td>더 깊은 이론</td><td>Goodfellow 외 "Deep Learning", Prince "Understanding Deep Learning"(둘 다 저자가 웹에 무료로 공개), 확률론과 최적화</td></tr>
+    <tr><td>논문 읽기</td><td>이 과정에서 이름이 나온 논문부터: ResNet, Attention Is All You Need, ViT, DDPM. 초록 → 그림 → 실험 → 방법의 순서로 읽고, 표 하나를 작은 규모로 재현한다</td></tr>
+    <tr><td>실전</td><td>Kaggle 대회 하나를 끝까지, 공개 저장소에 작은 기여, 데모를 실제 사람에게 쓰게 하기</td></tr>
+    <tr><td>한 분야 파기</td><td>언어(대규모 학습, 에이전트), 비전(검출, 분할, 3차원), 음성, 강화학습, 과학 응용 중 하나를 골라 석 달</td></tr>
+  </tbody>
+</table>
+<h3>전체 과정 점검</h3>
+<ul class="checklist" data-id="course-final">
+  <li>종이에 2층 신경망을 그리고 역전파를 손으로 계산할 수 있다.</li>
+  <li>학습이 되지 않을 때 확인할 순서를 다섯 가지 말할 수 있다.</li>
+  <li>논문의 구조 그림을 보고 텐서의 형상을 따라갈 수 있다.</li>
+  <li>새로운 데이터를 받으면 베이스라인부터 세운다.</li>
+  <li>결과를 신뢰구간, 한계와 함께 보고한다.</li>
+  <li>모델이 틀렸을 때 누가 어떤 피해를 보는지 생각한 뒤에 공개한다.</li>
+</ul>
+
+<h2 data-min="5" data-kind="review">확장 과제</h2>
+<ol class="exercises">
+  <li>예시 프로젝트의 사전학습 리뷰를 1만, 3만, 10만 개로 바꿔 E3의 검증 정확도를 그려라. 레이블 없는 데이터를 10배 늘리는 것과 레이블을 2배 늘리는 것 중 무엇이 나은가?</li>
+  <li>46일차의 <code>klue/bert-base</code>를 같은 2,000개로 미세조정해 E3와 비교하라. 사전학습 데이터의 양이 만드는 차이를 확인한다.</li>
+  <li>최종 모델을 54일차의 방법으로 int8로 줄이고 Gradio 데모로 공개하라.</li>
+</ol>

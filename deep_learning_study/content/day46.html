@@ -1,0 +1,157 @@
+<ul class="goals">
+  <li>사전학습과 미세조정의 역할을 나누어 설명하고, BERT·GPT·T5의 학습 방법과 쓰임을 비교할 수 있다.</li>
+  <li>마스크 언어 모델링의 입력과 손실을 구성할 수 있다.</li>
+  <li>스케일링 법칙의 뜻을 설명하고, 주어진 계산량에 맞는 모델과 데이터의 크기를 어림할 수 있다.</li>
+  <li>Hugging Face의 토크나이저와 모델을 불러와 분류 과제에 미세조정할 수 있다.</li>
+  <li>레이블 수에 따라 사전학습의 이득이 어떻게 달라지는지 실험으로 확인할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">사전학습과 미세조정</h2>
+<p>42일차에는 리뷰 14만 개에 사람이 붙인 레이블을 모두 써서 87% 안팎의 정확도를 얻었다. 레이블이 500개뿐이라면 어떻게 할까? 레이블은 비싸지만 텍스트 자체는 웹과 책에 거의 무한히 있다. 그래서 두 단계로 나눈다.</p>
+<ol class="steps">
+  <li><b><dfn data-t="pretraining">사전학습</dfn>.</b> 레이블 없는 방대한 텍스트로 "텍스트 자체를 맞히는" 과제를 푼다. 정답이 텍스트 안에 있으므로 자기지도 학습이다. 한 번만 하면 되고 비용이 크다.</li>
+  <li><b>미세조정.</b> 사전학습한 가중치에서 출발해 원하는 과제의 레이블로 조금 더 학습한다. 과제마다 하고 비용이 작다.</li>
+</ol>
+<p>34일차의 전이학습과 같은 생각이다. 이미지에서는 ImageNet 분류가 사전학습 과제였고, 텍스트에서는 언어 모델링이 그 자리를 맡는다. 빈칸이나 다음 단어를 맞히려면 문법, 단어의 뜻, 세상에 대한 지식이 모두 필요하므로 그 과정에서 쓸모 있는 표현이 만들어진다.</p>
+
+<h2 data-min="25" data-kind="concept">세 계열: BERT, GPT, T5</h2>
+<figure class="fig">
+<svg viewBox="0 0 640 236" width="640" role="img" aria-label="BERT, GPT, T5의 사전학습 과제 비교">
+  <g font-size="12">
+    <text x="16" y="26" class="s-tx" font-weight="600">BERT</text><text x="16" y="44" class="s-txm" font-size="11">인코더, 양방향</text>
+    <text x="16" y="104" class="s-tx" font-weight="600">GPT</text><text x="16" y="122" class="s-txm" font-size="11">디코더, 왼쪽만</text>
+    <text x="16" y="182" class="s-tx" font-weight="600">T5</text><text x="16" y="200" class="s-txm" font-size="11">인코더-디코더</text>
+    <g stroke-width="1">
+      <rect x="130" y="14" width="62" height="30" rx="5" class="s-f2"/><rect x="198" y="14" width="62" height="30" rx="5" class="s-acs"/><rect x="266" y="14" width="62" height="30" rx="5" class="s-f2"/><rect x="334" y="14" width="62" height="30" rx="5" class="s-f2"/>
+      <rect x="130" y="92" width="62" height="30" rx="5" class="s-f2"/><rect x="198" y="92" width="62" height="30" rx="5" class="s-f2"/><rect x="266" y="92" width="62" height="30" rx="5" class="s-f2"/><rect x="334" y="92" width="62" height="30" rx="5" class="s-acs"/>
+      <rect x="130" y="170" width="62" height="30" rx="5" class="s-f2"/><rect x="198" y="170" width="62" height="30" rx="5" class="s-acs"/><rect x="266" y="170" width="62" height="30" rx="5" class="s-f2"/>
+      <rect x="392" y="170" width="62" height="30" rx="5" class="s-f"/><rect x="460" y="170" width="62" height="30" rx="5" class="s-f"/><rect x="528" y="170" width="62" height="30" rx="5" class="s-f"/>
+    </g>
+    <g text-anchor="middle" class="s-tx">
+      <text x="161" y="33">영화가</text><text x="229" y="33" class="s-txa">[MASK]</text><text x="297" y="33">감동을</text><text x="365" y="33">받았다</text>
+      <text x="161" y="111">영화가</text><text x="229" y="111">재밌어서</text><text x="297" y="111">감동을</text><text x="365" y="111" class="s-txa">?</text>
+      <text x="161" y="189">영화가</text><text x="229" y="189" class="s-txa">&lt;X&gt;</text><text x="297" y="189">받았다</text>
+      <text x="423" y="189">&lt;X&gt;</text><text x="491" y="189">재밌어서</text><text x="559" y="189">감동을</text>
+    </g>
+    <path d="M161 48 Q195 72 225 50" class="s-ac" stroke-width="1.5" fill="none"/><path d="M297 48 Q263 72 233 50" class="s-ac" stroke-width="1.5" fill="none"/><path d="M365 48 Q300 86 236 52" class="s-ac" stroke-width="1.5" fill="none"/>
+    <path d="M161 126 Q262 164 358 128" class="s-ac" stroke-width="1.5" fill="none"/><path d="M229 126 Q295 152 361 128" class="s-ac" stroke-width="1.5" fill="none"/><path d="M297 126 Q330 142 364 128" class="s-ac" stroke-width="1.5" fill="none"/>
+    <path d="M336 185 H380" class="s-ac" stroke-width="1.6"/><polygon points="388,185 379,180.5 379,189.5" class="s-acf"/>
+    <text x="414" y="33" class="s-txm">가린 토큰을 양쪽 문맥으로 맞힌다</text>
+    <text x="414" y="111" class="s-txm">다음 토큰을 앞의 문맥으로 맞힌다</text>
+    <text x="361" y="222" text-anchor="middle" class="s-txm">가린 구간을 표시 하나로 바꾸고, 빠진 구간을 새로 써 낸다</text>
+  </g>
+</svg>
+<figcaption>같은 문장으로 만든 세 가지 사전학습 과제. 파란 칸이 맞혀야 할 자리, 곡선이 참고하는 문맥이다.</figcaption>
+</figure>
+<table>
+  <thead><tr><th></th><th>BERT (2018)</th><th>GPT (2018~)</th><th>T5 (2019)</th></tr></thead>
+  <tbody>
+    <tr><td>구조</td><td>인코더</td><td>디코더</td><td>인코더-디코더</td></tr>
+    <tr><td>문맥</td><td>양방향</td><td>왼쪽만</td><td>입력은 양방향, 출력은 왼쪽만</td></tr>
+    <tr><td>잘하는 일</td><td>분류, 개체명 인식, 문장 임베딩</td><td>생성, 대화, 지시 수행</td><td>번역, 요약처럼 입력을 바꿔 쓰는 일</td></tr>
+    <tr><td>과제에 쓰는 법</td><td>출력층을 새로 붙여 미세조정</td><td>프롬프트 또는 미세조정</td><td>"요약: …"처럼 과제를 글로 적는다</td></tr>
+  </tbody>
+</table>
+<p><dfn data-t="bert">BERT</dfn>는 문장을 "이해"하는 모델이다. 모든 토큰이 양쪽 문맥을 보므로 분류에 알맞지만, 다음 토큰을 차례로 만드는 일은 하지 못한다. <dfn data-t="t5">T5</dfn>는 분류, 번역, 요약을 모두 "텍스트를 넣으면 텍스트가 나온다"는 한 형식으로 통일했다. 지금의 대형 모델은 거의 GPT 계열이다. 생성 하나로 모든 과제를 표현할 수 있고, 학습이 단순해 크기를 키우기 쉽기 때문이다. 그래도 분류나 검색처럼 짧은 입력을 대량으로 처리하는 곳에는 작고 빠른 BERT 계열이 널리 쓰인다.</p>
+
+<h2 data-min="20" data-kind="concept">마스크 언어 모델링</h2>
+<p><dfn data-t="mlm">마스크 언어 모델링</dfn>(MLM)은 입력 토큰의 15%를 골라 가리고 원래 토큰을 맞히게 한다. 고른 토큰을 항상 <code>[MASK]</code>로 바꾸면, 실제 사용할 때는 <code>[MASK]</code>가 없으므로 학습과 사용의 입력이 달라진다. 그래서 고른 토큰 중 80%는 <code>[MASK]</code>로, 10%는 아무 토큰으로 바꾸고, 10%는 그대로 둔다. 손실은 고른 자리에서만 계산한다.</p>
+<pre class="run"><code>import numpy as np
+
+rng = np.random.default_rng(3)
+vocab = ["[PAD]", "[CLS]", "[SEP]", "[MASK]"] + list("가나다라마바사아자차카타파하")
+CLS, SEP, MASK, FIRST = 1, 2, 3, 4                    # 4번부터가 보통 토큰
+IGNORE = -100                                         # 손실에서 뺄 자리의 표시
+
+def mask_tokens(ids, p=0.15):
+    ids, labels = ids.copy(), np.full_like(ids, IGNORE)
+    pick = (rng.random(ids.shape) &lt; p) &amp; (ids &gt;= FIRST)   # 특수 토큰은 고르지 않는다
+    labels[pick] = ids[pick]
+    u = rng.random(ids.shape)
+    ids[pick &amp; (u &lt; 0.8)] = MASK                          # 80%: [MASK]
+    swap = pick &amp; (u &gt;= 0.8) &amp; (u &lt; 0.9)                  # 10%: 아무 토큰
+    ids[swap] = rng.integers(FIRST, len(vocab), swap.sum())
+    return ids, labels                                    # 나머지 10%: 그대로
+
+x = np.concatenate([[CLS], rng.integers(FIRST, len(vocab), 14), [SEP]])
+xm, y = mask_tokens(x, p=0.3)
+print("원래 :", " ".join(vocab[i] for i in x))
+print("입력 :", " ".join(vocab[i] for i in xm))
+print("정답 :", " ".join("·" if t == IGNORE else vocab[t] for t in y))
+
+big = rng.integers(FIRST, len(vocab), (2000, 128))
+bm, by = mask_tokens(big)
+sel = by != IGNORE
+print(f"\n고른 비율 {sel.mean():.3f}   그중 [MASK] {(bm[sel] == MASK).mean():.3f}, "
+      f"그대로 {(bm[sel] == by[sel]).mean():.3f}")
+</code></pre>
+<p>"그대로"가 10%보다 조금 큰 것은 아무 토큰으로 바꿀 때 우연히 원래 토큰이 뽑히는 경우가 있어서다. 이 예에서는 보통 토큰이 14개라 $0.1 + 0.1/14 \approx 0.107$이 이론값이다. 실제 어휘(3만 개 안팎)에서는 무시할 만하다.</p>
+<p>GPT의 학습은 토큰 $T$개에서 예측 $T$개를 얻지만, MLM은 15%만 얻는다. 같은 텍스트로 배우는 양이 적은 대신 양쪽 문맥을 모두 쓰는 표현을 얻는다.</p>
+
+<h2 data-min="20" data-kind="concept">스케일링 법칙</h2>
+<p>언어 모델의 검증 손실은 파라미터 수, 데이터의 양, 계산량을 늘릴수록 멱법칙을 따라 매끄럽게 줄어든다. 이것이 <dfn data-t="scaling-law">스케일링 법칙</dfn>(Kaplan et al., 2020)이다. 로그-로그 축에 그리면 직선에 가깝다. 작은 모델 몇 개를 학습해 직선을 그으면, 큰 모델의 손실을 학습하기 전에 어림할 수 있다는 점이 중요하다.</p>
+<p>계산 예산이 정해져 있다면 모델과 데이터 중 어디에 써야 할까? 학습에 드는 계산량은 대략 다음과 같다.</p>
+<p>$$C \approx 6 N D \qquad (N: \text{파라미터 수}, \; D: \text{학습 토큰 수})$$</p>
+<p>순전파에서 파라미터 하나당 곱셈과 덧셈 한 번씩(2), 역전파가 그 두 배(4)라서 6이다. Hoffmann 등(2022, "Chinchilla")은 같은 $C$에서 손실이 가장 낮은 조합을 실험으로 찾아, <b>파라미터 하나당 토큰 20개쯤</b>이 알맞다고 보고했다. 그때까지의 모델들은 크기에 비해 데이터가 부족했다.</p>
+<div class="box ex" data-title="예산에 맞는 모델의 크기"><p>GPU 한 장이 실제로 초당 $2 \times 10^{14}$번 연산하고, 64장을 10일 쓸 수 있다.</p>
+<p>$$C = 2 \times 10^{14} \times 64 \times 864{,}000 \approx 1.1 \times 10^{22}$$</p>
+<p>$D = 20N$을 넣으면 $C = 120N^2$이므로 $N = \sqrt{1.1 \times 10^{22} / 120} \approx 9.6 \times 10^{9}$. 약 96억 개짜리 모델을 토큰 1,900억 개로 학습하는 것이 균형 잡힌 선택이다.</p></div>
+<div class="box note" data-title="실제로는 더 많은 데이터로 학습한다"><p>학습은 한 번이지만 사용은 수없이 한다. 사용 비용까지 생각하면 작은 모델을 필요 이상으로 오래 학습하는 편이 낫다. Llama 3 8B는 토큰 15조 개, 파라미터 하나당 약 1,900개로 학습했다.</p></div>
+<h3>대규모 언어 모델과 창발</h3>
+<p>수십억 개 이상의 파라미터를 가진 언어 모델을 <dfn data-t="llm">대규모 언어 모델</dfn>(LLM)이라 부른다. 작은 모델은 거의 못 하던 여러 자리 덧셈이나 여러 단계의 추론을, 어떤 크기를 넘으면 갑자기 해내는 것처럼 보이는 현상을 <dfn data-t="emergent">창발 능력</dfn>이라 한다. 다만 "정답과 완전히 같아야 1점"인 지표 때문에 급격해 보일 뿐이라는 반론도 있다(Schaeffer et al., 2023). 자리마다 맞힐 확률이 0.8에서 0.95로 부드럽게 올라도, 다섯 자리를 모두 맞힐 확률은 $0.8^5 = 0.33$에서 $0.95^5 = 0.77$로 뛴다.</p>
+
+<h2 data-min="20" data-kind="practice">Hugging Face로 모델 쓰기</h2>
+<p><dfn data-t="huggingface">Hugging Face</dfn>는 사전학습 모델과 데이터셋을 공유하는 저장소이고, <code>transformers</code>는 이를 불러와 쓰는 라이브러리다. 이름 하나로 토크나이저와 가중치를 함께 내려받는다.</p>
+<pre><code class="language-python">from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+NAME = "klue/bert-base"                                      # 한국어 위키, 뉴스 등으로 사전학습한 BERT
+tok = AutoTokenizer.from_pretrained(NAME)
+model = AutoModelForSequenceClassification.from_pretrained(NAME, num_labels=2)
+
+x = tok(["정말 재밌게 봤다", "지루했다"], padding=True, truncation=True, max_length=64, return_tensors="pt")
+# x["input_ids"]       토큰 번호  (2, T)
+# x["attention_mask"]  실제 토큰은 1, 패딩은 0
+logits = model(**x).logits                                   # (2, 2)</code></pre>
+<ul>
+  <li><b>토크나이저는 모델과 짝이다.</b> 다른 모델의 토크나이저를 쓰면 번호의 뜻이 달라져 오류 없이 엉터리 결과가 나온다.</li>
+  <li><b>분류층은 새로 만들어진다.</b> 불러올 때 "일부 가중치가 새로 초기화되었다"는 경고가 나오는데, 미세조정으로 학습할 분류층이므로 정상이다.</li>
+  <li><b>라이선스를 확인한다.</b> 상업적 이용이나 재배포를 제한하는 모델이 있다.</li>
+</ul>
+<div class="box key" data-title="BERT 미세조정의 기본 설정"><p>학습률 $2 \times 10^{-5}$~$5 \times 10^{-5}$, 배치 16~32, 2~4에폭, 전체 스텝의 10% 워밍업 뒤 선형 감소. 학습률을 $10^{-3}$처럼 크게 하면 사전학습한 가중치가 망가져 다시는 회복하지 못한다.</p></div>
+
+<h2 data-min="55" data-kind="project">미니 프로젝트: 사전학습 BERT로 감성 분류</h2>
+<section class="project" data-title="klue/bert-base를 NSMC로 미세조정하고, 레이블 수를 바꿔 가며 TF-IDF와 비교하기" data-min="55">
+<p class="lead">42일차와 같은 평가 세트(NSMC 공식 평가 리뷰)로 사전학습의 효과를 잰다. 먼저 빈칸 채우기로 사전학습만 한 모델이 무엇을 아는지 보고, 감성 분류로 미세조정한 뒤, 레이블이 100개일 때와 20,000개일 때를 비교한다.</p>
+<p><a class="colab" data-nb="d46_bert_finetune.ipynb">Colab에서 노트북 열기</a></p>
+{{RES:project}}
+</section>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>사전학습은 레이블 없는 텍스트로 표현을 배우고, 미세조정은 적은 레이블로 과제를 배운다.</li>
+  <li>BERT는 가린 토큰을 양방향 문맥으로, GPT는 다음 토큰을 왼쪽 문맥으로, T5는 빠진 구간을 새로 써서 맞힌다.</li>
+  <li>손실은 크기, 데이터, 계산량의 멱법칙으로 줄어든다. 학습 계산량은 $6ND$, 균형점은 대략 $D = 20N$이다.</li>
+  <li>미세조정은 작은 학습률과 워밍업으로 짧게 한다. 토크나이저는 반드시 모델과 짝을 맞춘다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"사전학습에 레이블이 필요 없는 이유는?","o":["정답을 무작위로 만든다","맞혀야 할 토큰이 텍스트 안에 이미 있다","손실을 쓰지 않는다","사람이 나중에 고친다"],"a":1,"e":"자기지도 학습이다."},
+ {"q":"문장을 이어 쓰는 데 BERT가 알맞지 않은 이유는?","o":["어휘가 작다","양쪽 문맥이 있어야 하는 방식으로 학습했다","층이 적다","위치 임베딩이 없다"],"a":1,"e":"생성할 때는 오른쪽 문맥이 없다."},
+ {"q":"MLM에서 고른 토큰의 일부를 [MASK]로 바꾸지 않는 이유는?","o":["계산을 줄이려고","실제로 쓸 때의 입력에는 [MASK]가 없으므로 그 차이를 줄이려고","정답을 숨기려고","어휘를 늘리려고"],"a":1,"e":"10%는 아무 토큰, 10%는 그대로 둔다."},
+ {"q":"길이 200인 문장에서 MLM이 손실을 계산하는 자리는 평균 몇 개인가?","o":["200개","100개","30개","1개"],"a":2,"e":"200 × 0.15 = 30."},
+ {"q":"파라미터 10억 개 모델을 토큰 200억 개로 학습하는 계산량은?","o":["약 2 × 10^19","약 1.2 × 10^20","약 6 × 10^9","약 1.2 × 10^22"],"a":1,"e":"6 × 10^9 × 2 × 10^10 = 1.2 × 10^20."},
+ {"q":"스케일링 법칙의 실용적인 쓸모는?","o":["과적합을 없앤다","작은 모델의 결과로 큰 모델의 손실을 미리 어림한다","학습률을 정해 준다","데이터를 줄여 준다"],"a":1,"e":"로그-로그 축의 직선을 연장한다."},
+ {"q":"BERT를 미세조정할 때 알맞은 학습률은?","o":["0.1","0.001","0.00003","0"],"a":2,"e":"3 × 10^-5 안팎. 크면 사전학습한 지식이 망가진다."},
+ {"q":"사전학습의 이득이 가장 크게 나타나는 경우는?","o":["레이블이 아주 많을 때","레이블이 적을 때","테스트 세트가 클 때","항상 똑같다"],"a":1,"e":"표현을 배우는 데 레이블을 쓰지 않아도 되기 때문이다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>계산량 $C = 10^{21}$일 때 Chinchilla의 기준에 맞는 파라미터 수와 토큰 수를 구하라.
+    <details class="sol"><summary>풀이</summary><p>$120N^2 = 10^{21}$에서 $N = \sqrt{8.33 \times 10^{18}} \approx 2.9 \times 10^{9}$. $D = 20N \approx 5.8 \times 10^{10}$. 약 29억 개짜리 모델과 토큰 580억 개다.</p></details></li>
+  <li>검증 손실이 파라미터 100만 개에서 4.0, 1,000만 개에서 3.2였다. 멱법칙 $L = aN^{-b}$를 따른다면 1억 개에서는 얼마로 예상되는가?
+    <details class="sol"><summary>풀이</summary><p>$N$이 10배가 될 때마다 $3.2/4.0 = 0.8$배가 된다. $3.2 \times 0.8 = 2.56$이다. $b = -\log_{10} 0.8 = 0.097$이다. 실제로는 줄일 수 없는 손실(텍스트 자체의 불확실성)이 있어 어느 지점부터 직선에서 벗어난다.</p></details></li>
+  <li>고객 문의를 12가지 유형으로 분류하려 한다. 레이블이 있는 문의는 600건, 하루 처리량은 100만 건이다. BERT 계열과 LLM 중 무엇을 먼저 시도할지 근거와 함께 답하라.
+    <details class="sol"><summary>풀이</summary><p>BERT 계열의 미세조정을 먼저 시도한다. 입력이 짧고 출력이 정해진 범주라 생성 능력이 필요 없고, 하루 100만 건이면 한 건의 비용이 중요하다. 600건은 미세조정에 쓸 만한 양이다. LLM은 레이블을 더 만들거나 애매한 문의를 다시 판정하는 데 보조로 쓸 수 있다.</p></details></li>
+</ol>

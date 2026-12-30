@@ -1,0 +1,280 @@
+<ul class="goals">
+  <li>어텐션을 질의·키·값으로 정리하고, 사전 조회와 비교해 설명할 수 있다.</li>
+  <li>스케일드 점곱 어텐션을 행렬식으로 쓰고 형상을 추적할 수 있다.</li>
+  <li>점수를 $\sqrt{d_k}$로 나누는 이유를 분산으로 설명하고 실험으로 확인할 수 있다.</li>
+  <li>패딩 마스크와 causal 마스크를 만들어 적용하고, 셀프 어텐션과 크로스 어텐션을 구별할 수 있다.</li>
+  <li>어텐션의 순전파와 역전파를 NumPy로 구현해 조회 과제를 학습시킬 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">어텐션을 다시 정리하기</h2>
+<p>41일차의 디코더는 출력할 때마다 인코더 상태들을 훑어 필요한 곳의 정보를 가져왔다. 이 동작은 세 역할로 나눌 수 있다.</p>
+<ul>
+  <li><b>질의(Query).</b> 지금 찾는 것. 41일차에서는 디코더의 직전 상태 $s_{t-1}$.</li>
+  <li><b>키(Key).</b> 각 항목의 색인. 질의와 비교해 관련도를 매기는 데 쓴다. 41일차에서는 인코더 상태 $h_j$.</li>
+  <li><b>값(Value).</b> 각 항목에서 실제로 가져올 내용. 41일차에서는 이것도 $h_j$.</li>
+</ul>
+<p>이 셋을 <dfn data-t="qkv">Query·Key·Value</dfn>라 한다. 파이썬의 사전과 비교하면 이해하기 쉽다. <code>d["배우"]</code>는 키가 정확히 같은 항목 하나의 값을 돌려준다. 어텐션은 모든 키와 질의의 유사도를 재고, 유사도에 비례하는 가중치로 <b>모든 값을 평균해</b> 돌려준다. 정확히 일치하는 키가 없어도 되고, 가중치가 연속적이라 미분할 수 있다. 그래서 무엇을 찾고 무엇을 색인으로 삼을지를 학습할 수 있다.</p>
+<table>
+  <thead><tr><th></th><th>파이썬 사전</th><th>어텐션</th></tr></thead>
+  <tbody>
+    <tr><td>비교</td><td>키가 같은가 (예/아니오)</td><td>질의와 키의 점곱 (실수)</td></tr>
+    <tr><td>결과</td><td>항목 하나의 값</td><td>모든 값의 가중 평균</td></tr>
+    <tr><td>학습</td><td>불가능</td><td>질의·키·값을 만드는 행렬을 학습</td></tr>
+  </tbody>
+</table>
+
+<h2 data-min="30" data-kind="concept">셀프 어텐션</h2>
+<p>41일차에서 질의는 디코더에서, 키와 값은 인코더에서 왔다. 셋을 모두 <b>같은 시퀀스</b>에서 만들면 <dfn data-t="self-attention">셀프 어텐션</dfn>이 된다. 시퀀스의 각 토큰이 질의가 되어 같은 시퀀스의 모든 토큰을 살펴보고, 관련 있는 토큰의 정보를 모아 자기 표현을 고친다. "그 배우는 연기가 좋았다. <u>그</u>는 상을 받았다"에서 "그"의 표현에 "배우"의 정보를 섞는 식이다.</p>
+<p>길이 $T$, 차원 $d$인 입력 $X$($T \times d$, 토큰 하나가 한 행)에 학습하는 행렬 세 개를 곱해 질의, 키, 값을 만든다.</p>
+<p>$$Q = XW_Q, \qquad K = XW_K, \qquad V = XW_V \qquad (W_Q, W_K : d \times d_k,\; W_V : d \times d_v)$$</p>
+<p>같은 토큰이라도 "찾을 때의 모습"($Q$), "찾아질 때의 모습"($K$), "내줄 내용"($V$)이 다를 수 있으므로 행렬을 따로 둔다. 모든 질의와 모든 키의 점곱을 행렬 곱 한 번으로 구하고, 행마다 소프트맥스를 해 가중치로 만든 뒤, 값의 가중 평균을 낸다. 이것이 <dfn data-t="sdpa">스케일드 점곱 어텐션</dfn>(Vaswani et al., 2017)이다.</p>
+<p>$$\mathrm{Attention}(Q, K, V) = \underbrace{\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)}_{A\;(T \times T)} V$$</p>
+<div class="viz-mount" data-viz="qkv"></div>
+<p>$A$의 $i$번째 행은 토큰 $i$가 각 토큰을 얼마나 보는지를 나타내는 분포다. 출력도 $T$개의 벡터이므로 층을 쌓을 수 있다. RNN과 비교하면 두 가지가 다르다. 첫째, 거리가 아무리 멀어도 한 단계에 닿는다. 둘째, 모든 토큰의 계산이 서로를 기다리지 않아 병렬로 처리된다.</p>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def softmax(z, axis=-1):
+    z = z - z.max(axis=axis, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def attention(Q, K, V, mask=None):
+    """Q: (..., T, d_k), K: (..., S, d_k), V: (..., S, d_v)"""
+    score = Q @ np.swapaxes(K, -1, -2) / np.sqrt(K.shape[-1])   # (..., T, S)
+    if mask is not None:
+        score = np.where(mask, score, -np.inf)                  # 못 보는 곳: -무한대
+    A = softmax(score)
+    return A @ V, A
+
+# 손으로 따라가기: 토큰 3개, 차원 2, 변환 행렬은 모두 단위 행렬
+X = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+out, A = attention(X, X, X)
+print("점수 QKᵀ\n", X @ X.T)
+print("가중치 A\n", A.round(3))
+print("출력\n", out.round(3))
+</code></pre>
+<div class="box ex" data-title="첫 토큰의 출력 손으로 확인하기"><p>첫 토큰의 점수는 $(1, 0, 1)$이고 $\sqrt{2} = 1.414$로 나누면 $(0.707, 0, 0.707)$이다. 지수를 취하면 $(2.028, 1, 2.028)$, 합은 5.056이므로 가중치는 $(0.401, 0.198, 0.401)$이다. 출력은 $0.401(1, 0) + 0.198(0, 1) + 0.401(1, 1) = (0.802, 0.599)$다. 자기와 비슷한 첫째, 셋째 토큰 쪽으로 끌려갔다.</p></div>
+
+<h2 data-min="15" data-kind="practice">왜 √d로 나누는가</h2>
+<p>$q$와 $k$의 원소가 서로 독립이고 평균 0, 분산 1이면 점곱 $q \cdot k = \sum_{i=1}^{d_k} q_i k_i$는 분산 1인 항 $d_k$개의 합이라 분산이 $d_k$, 표준편차가 $\sqrt{d_k}$다. 차원이 클수록 점수의 크기가 커지고, 소프트맥스는 큰 점수 하나에 거의 모든 가중치를 준다. 그러면 소프트맥스의 기울기가 0에 가까워져(24일차의 포화) 학습이 멈춘다. $\sqrt{d_k}$로 나누면 차원과 상관없이 점수의 표준편차가 1로 유지된다.</p>
+<pre class="run"><code>rng = np.random.default_rng(0)
+print("   d   점수의 표준편차   최대 가중치(그대로)   최대 가중치(√d로 나눔)")
+for d in (4, 64, 1024):
+    q = rng.standard_normal((2000, 1, d))
+    k = rng.standard_normal((2000, 10, d))                      # 질의마다 키 10개
+    s = (q @ np.swapaxes(k, 1, 2))[:, 0]
+    raw, scaled = softmax(s).max(1).mean(), softmax(s / np.sqrt(d)).max(1).mean()
+    print(f"{d:5d} {s.std():12.2f} {raw:18.3f} {scaled:20.3f}")
+</code></pre>
+<p>무작위 벡터라 특별히 관련 있는 키가 없는데도, 나누지 않으면 차원 1,024에서 가중치가 한 곳에 거의 다 몰린다. 나누면 차원과 무관하게 0.3 안팎으로 유지된다.</p>
+
+<h2 data-min="25" data-kind="practice">마스크</h2>
+<p>보면 안 되는 위치는 소프트맥스 전에 점수를 $-\infty$로 바꾼다. $e^{-\infty} = 0$이므로 가중치가 정확히 0이 되고, 나머지 위치의 가중치는 저절로 합이 1이 된다. 소프트맥스 뒤에 0을 곱하면 합이 1보다 작아지므로 순서가 중요하다. 두 가지를 쓴다.</p>
+<ul>
+  <li><b>패딩 마스크.</b> 배치의 길이를 맞추려고 채운 &lt;pad&gt; 위치를 가린다(38일차). 모든 질의에 같은 열을 가린다.</li>
+  <li><b><dfn data-t="causal-mask">causal 마스크</dfn>.</b> 각 위치가 자기와 그 앞만 보게 한다. 다음 토큰을 예측하는 언어 모델에서 $t$번째 출력이 $t + 1$번째 토큰을 미리 보면 정답을 베끼는 셈이다. 아래 삼각 행렬 모양이다.</li>
+</ul>
+<div class="viz-mount" data-viz="attention"></div>
+<pre class="run"><code>T, d = 5, 8
+rng = np.random.default_rng(1)
+WQ, WK, WV = (rng.normal(0, 1 / np.sqrt(d), (d, d)) for _ in range(3))
+X = rng.standard_normal((T, d))
+self_attn = lambda X, mask=None: attention(X @ WQ, X @ WK, X @ WV, mask)
+
+causal = np.tril(np.ones((T, T), dtype=bool))                   # 아래 삼각만 True
+out, A = self_attn(X, causal)
+print("causal 가중치\n", A.round(2), "\n행의 합", A.sum(1))
+
+X2 = X.copy()
+X2[4] = 100.0                                                   # 마지막 토큰만 변경
+diff = lambda mask: np.abs(self_attn(X2, mask)[0] - self_attn(X, mask)[0]).max(1)
+print("출력의 변화 (마스크 없음):", diff(None).round(2))
+print("출력의 변화 (causal)    :", diff(causal).round(2))
+</code></pre>
+<p>마지막 토큰을 바꾸면 마스크가 없을 때는 모든 위치의 출력이 변하지만, causal 마스크를 쓰면 마지막 위치만 변한다. 미래의 정보가 과거로 새지 않는다는 뜻이다. 이 방법은 직접 만든 언어 모델에서 정답이 새는 버그를 찾을 때 그대로 쓸 수 있다.</p>
+
+<h2 data-min="20" data-kind="practice">크로스 어텐션과 셀프 어텐션의 성질</h2>
+<p>질의와 키·값이 다른 시퀀스에서 오면 <dfn data-t="cross-attention">크로스 어텐션</dfn>이다. 41일차의 인코더-디코더 어텐션이 그 예이고, 질의가 $T$개, 키·값이 $S$개면 $A$의 형상은 $T \times S$다. 계산식은 셀프 어텐션과 똑같다.</p>
+<p>셀프 어텐션에는 한 가지 빠진 것이 있다. 점수는 두 토큰의 내용만으로 정해지고 위치는 어디에도 쓰이지 않는다. 입력의 순서를 섞으면 출력도 같은 순서로 섞일 뿐이다(순열 등변성). "개가 사람을 물었다"와 "사람이 개를 물었다"를 단어 순서만으로는 구별하지 못한다. 그래서 트랜스포머는 입력에 위치 정보를 더한다(44일차).</p>
+<pre class="run"><code>dec, enc = rng.standard_normal((3, d)), rng.standard_normal((7, d))
+out, A = attention(dec @ WQ, enc @ WK, enc @ WV)
+print("크로스 어텐션: 출력", out.shape, " 가중치", A.shape)
+
+perm = np.array([3, 0, 4, 1, 2])
+same = np.allclose(self_attn(X[perm])[0], self_attn(X)[0][perm])
+print("입력을 섞은 출력 = 출력을 섞은 것:", same)
+</code></pre>
+<table>
+  <thead><tr><th>층</th><th>계산량</th><th>차례로 해야 하는 단계</th><th>거리 $n$인 두 토큰이 만나는 데 필요한 층·단계</th></tr></thead>
+  <tbody>
+    <tr><td>RNN</td><td>$O(T d^2)$</td><td>$O(T)$</td><td>$O(n)$</td></tr>
+    <tr><td>합성곱 (커널 $k$)</td><td>$O(k T d^2)$</td><td>$O(1)$</td><td>$O(n / k)$</td></tr>
+    <tr><td>셀프 어텐션</td><td>$O(T^2 d)$</td><td>$O(1)$</td><td>$O(1)$</td></tr>
+  </tbody>
+</table>
+<p>대가는 길이의 제곱에 비례하는 계산과 메모리다. 길이 1,000이면 가중치 행렬이 100만 칸, 10만이면 100억 칸이다. 긴 문맥을 다루는 모델이 어텐션의 계산 방식을 여러 가지로 개선하는 이유다.</p>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>어텐션 = 미분할 수 있는 사전 조회. 질의와 키의 유사도로 값을 가중 평균한다.</li>
+  <li>$\mathrm{softmax}(QK^\top / \sqrt{d_k})\,V$. $Q, K, V$를 같은 시퀀스에서 만들면 셀프 어텐션, 다른 시퀀스에서 만들면 크로스 어텐션.</li>
+  <li>$\sqrt{d_k}$로 나누는 이유: 점곱의 표준편차가 $\sqrt{d_k}$라서, 나누지 않으면 소프트맥스가 포화되고 기울기가 사라진다.</li>
+  <li>마스크는 소프트맥스 전에 $-\infty$로. 패딩 마스크는 빈칸을, causal 마스크는 미래를 가린다.</li>
+  <li>모든 쌍을 한 단계에 잇고 병렬로 계산하지만, 계산량이 $T^2$에 비례하고 순서를 모른다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"길이 10인 시퀀스의 셀프 어텐션 가중치 행렬 A의 형상은?","o":["10 × d","10 × 10","d × d","1 × 10"],"a":1,"e":"질의 10개 × 키 10개."},
+ {"q":"A의 각 행의 합은?","o":["0","1","d","√d"],"a":1,"e":"행마다 소프트맥스를 하므로 질의 하나에 대한 분포다."},
+ {"q":"q와 k의 원소가 독립이고 분산 1, 차원 256일 때 점곱의 표준편차는?","o":["1","16","256","0.0625"],"a":1,"e":"분산이 256이므로 표준편차는 √256 = 16."},
+ {"q":"마스크를 소프트맥스 뒤에 0을 곱하는 방식으로 하면 생기는 문제는?","o":["없다","남은 가중치의 합이 1보다 작아진다","계산이 느려진다","형상이 달라진다"],"a":1,"e":"소프트맥스 전에 −∞로 바꾸면 나머지의 합이 저절로 1이 된다."},
+ {"q":"causal 마스크가 꼭 필요한 과제는?","o":["리뷰 감성 분류","다음 토큰을 예측하는 언어 모델 학습","이미지 분류","문장 임베딩"],"a":1,"e":"미래 토큰을 보면 정답을 베낀다."},
+ {"q":"출력 문장 4토큰이 입력 문장 9토큰을 보는 크로스 어텐션의 A 형상은?","o":["9 × 4","4 × 9","4 × 4","9 × 9"],"a":1,"e":"질의(출력) × 키(입력)."},
+ {"q":"위치 정보를 더하지 않은 셀프 어텐션에 순서를 섞은 입력을 넣으면?","o":["출력이 완전히 달라진다","출력이 같은 순서로 섞일 뿐이다","오류가 난다","출력이 0이 된다"],"a":1,"e":"순열 등변성. 그래서 위치 인코딩이 필요하다."},
+ {"q":"시퀀스 길이가 2배가 되면 셀프 어텐션의 가중치 행렬 크기는?","o":["그대로","2배","4배","8배"],"a":2,"e":"T²에 비례한다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>$d = 512$, $d_k = d_v = 64$일 때 $W_Q, W_K, W_V$의 파라미터 수의 합을 구하라(편향 없음). 시퀀스 길이가 100에서 1,000으로 늘면 파라미터 수는 어떻게 되는가?
+    <details class="sol"><summary>풀이</summary><p>$3 \times 512 \times 64 = 98{,}304$. 길이와 무관하다. 가중치 행렬 $A$는 학습하는 파라미터가 아니라 입력마다 계산되는 값이다.</p></details></li>
+  <li>모든 질의가 0 벡터라면 출력은 무엇인가? causal 마스크를 쓴 경우도 답하라.
+    <details class="sol"><summary>풀이</summary><p>점수가 모두 0이라 가중치가 균등하다. 출력은 모든 위치에서 값들의 단순 평균이다. causal 마스크를 쓰면 $t$번째 출력은 처음부터 $t$번째까지 값의 누적 평균이 된다.</p></details></li>
+  <li>패딩 마스크와 causal 마스크를 함께 쓰려면 두 마스크를 어떻게 합치는가? 길이 4, 마지막 토큰이 패딩인 경우의 마스크 행렬을 쓰라.
+    <details class="sol"><summary>풀이</summary><p>둘 다 볼 수 있는 곳만 True이므로 논리곱(AND)이다. 아래 삼각 행렬에서 4번째 열을 False로 바꾼다: 1행 (1,0,0,0), 2행 (1,1,0,0), 3행 (1,1,1,0), 4행 (1,1,1,0). 4행은 패딩 위치의 질의라 출력이 쓰이지 않는다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 어텐션으로 열쇠에 맞는 값 찾기</h2>
+<section class="project" data-title="(열쇠, 값) 쌍의 목록에서 질문한 열쇠의 값을 찾는 과제를 어텐션 하나로 학습시키고, 마스크와 균등 가중치 실험으로 어텐션의 역할을 확인하기" data-min="45">
+<p class="lead">(열쇠, 값) 쌍 6개와 열쇠 하나를 주고 그 열쇠의 값을 맞히게 한다. 예: 목록이 (3→나) (7→가) (1→다) …이고 질문이 7이면 답은 "가"다. 짝은 문제마다 새로 뽑으므로 외울 수 없고, 목록에서 찾아야 한다. 어텐션 하나짜리 모델의 역전파를 직접 유도해 학습하고, 모델이 정말로 맞는 칸을 보는지 확인한다.</p>
+<ol class="steps">
+<li><b>데이터.</b> 열쇠는 10종류, 값은 8종류다. 목록의 칸은 열쇠와 값의 원-핫을 이어 붙인 길이 18의 벡터이고, 질문은 열쇠의 원-핫(길이 10)이다. 찍으면 12.5%다.
+<pre class="run"><code>NK, NV, T, D = 10, 8, 6, 16
+
+def make_batch(B, r):
+    keys = np.stack([r.permutation(NK)[:T] for _ in range(B)])   # 칸마다 다른 열쇠
+    vals = r.integers(0, NV, (B, T))
+    pos = r.integers(0, T, B)                                    # 정답이 있는 칸
+    b, t = np.arange(B), np.arange(T)
+    X = np.zeros((B, T, NK + NV))
+    X[b[:, None], t, keys] = 1
+    X[b[:, None], t, NK + vals] = 1
+    q = np.zeros((B, NK))
+    q[b, keys[b, pos]] = 1
+    return X, q, vals[b, pos], pos
+
+X, q, y, pos = make_batch(1, np.random.default_rng(3))
+print("목록:", [(int(x[:NK].argmax()), int(x[NK:].argmax())) for x in X[0]])
+print("질문:", int(q[0].argmax()), " 답:", int(y[0]), " 있는 칸:", int(pos[0]))
+</code></pre></li>
+<li><b>모델과 역전파.</b> $Q = qW_Q$, $K = XW_K$, $V = XW_V$, $c = \sum_t a_t V_t$, 로짓 $z = cW_O$. 역전파에서 새로 나오는 부분은 가중치 $a$에서 점수 $s$로 가는 소프트맥스의 미분 $\frac{\partial L}{\partial s_t} = a_t\big(\frac{\partial L}{\partial a_t} - \sum_u a_u \frac{\partial L}{\partial a_u}\big)$이다. 비어 있는 두 줄을 채우고 수치 미분으로 검사하라.
+<pre class="run"><code>def init_params(seed=1):
+    r = np.random.default_rng(seed)
+    return {"Q": r.normal(0, 0.3, (NK, D)), "K": r.normal(0, 0.3, (NK + NV, D)),
+            "V": r.normal(0, 0.3, (NK + NV, D)), "O": r.normal(0, 0.3, (D, NV))}
+
+def forward(P, X, q):
+    Q, K, V = q @ P["Q"], X @ P["K"], X @ P["V"]
+    a = softmax(np.einsum("bd,btd->bt", Q, K) / np.sqrt(D))      # (B, T)
+    c = np.einsum("bt,btd->bd", a, V)
+    return Q, K, V, a, c, c @ P["O"]
+
+def loss_grads(P, X, q, y):
+    B = len(y)
+    Q, K, V, a, c, z = forward(P, X, q)
+    p = softmax(z)
+    loss = -np.log(p[np.arange(B), y] + 1e-12).mean()
+    dz = p.copy()
+    dz[np.arange(B), y] -= 1                                 # 소프트맥스 + 교차 엔트로피
+    dz /= B
+    dc = dz @ P["O"].T
+    da = np.zeros_like(a)           # TODO: 손실을 가중치 a로 미분한 값 (B, T)
+    ds = np.zeros_like(a)           # TODO: 손실을 점수 s로 미분한 값 (B, T)
+    dV = a[..., None] * dc[:, None]
+    dQ = np.einsum("bt,btd->bd", ds, K) / np.sqrt(D)
+    dK = ds[..., None] * Q[:, None] / np.sqrt(D)
+    G = {"O": c.T @ dz, "Q": q.T @ dQ,
+         "K": np.einsum("bti,btd->id", X, dK), "V": np.einsum("bti,btd->id", X, dV)}
+    return loss, G
+
+def grad_check():
+    P = init_params()
+    X, q, y, _ = make_batch(8, np.random.default_rng(0))
+    G, eps = loss_grads(P, X, q, y)[1], 1e-5
+    for k in P:
+        num = np.zeros_like(P[k])
+        for i in np.ndindex(P[k].shape):
+            old = P[k][i]
+            P[k][i] = old + eps
+            up = loss_grads(P, X, q, y)[0]
+            P[k][i] = old - eps
+            num[i] = (up - loss_grads(P, X, q, y)[0]) / (2 * eps)
+            P[k][i] = old
+        size = np.linalg.norm(G[k]) + np.linalg.norm(num)
+        err = np.linalg.norm(G[k] - num) / size
+        print(f"W_{k}: 상대 오차 {err:.1e}")
+
+grad_check()
+</code></pre></li>
+<li><b>학습.</b> 역전파를 완성한 뒤 Adam으로 1,000스텝 학습한다. 평가 문제 2,000개에서 정확도와 "맞는 칸에 준 가중치의 평균"을 함께 잰다. 마지막 열은 같은 모델에서 가중치만 균등(1/6)으로 바꾼 정확도다.
+<pre class="run"><code>def evaluate(P, r_seed=9):
+    X, q, y, pos = make_batch(2000, np.random.default_rng(r_seed))
+    *_, a, c, z = forward(P, X, q)
+    z_mean = (X @ P["V"]).mean(1) @ P["O"]                      # 어텐션 대신 평균
+    return ((z.argmax(1) == y).mean(), a[np.arange(len(y)), pos].mean(),
+            (z_mean.argmax(1) == y).mean())
+
+P, r = init_params(), np.random.default_rng(0)
+m = {k: np.zeros_like(v) for k, v in P.items()}
+v = {k: np.zeros_like(w) for k, w in P.items()}
+for step in range(1, 1001):
+    X, q, y, _ = make_batch(64, r)
+    loss, G = loss_grads(P, X, q, y)
+    for k in P:                                                  # Adam (22일차)
+        m[k] = 0.9 * m[k] + 0.1 * G[k]
+        v[k] = 0.999 * v[k] + 0.001 * G[k] ** 2
+        mh, vh = m[k] / (1 - 0.9 ** step), v[k] / (1 - 0.999 ** step)
+        P[k] -= 0.01 * mh / (np.sqrt(vh) + 1e-8)
+    if step in (1, 50, 100, 300, 1000):
+        acc, w, acc_mean = evaluate(P)
+        print(f"스텝 {step:4d}  손실 {loss:.3f}  정확도 {acc:.3f}  "
+              f"맞는 칸의 가중치 {w:.2f}  균등 가중치면 {acc_mean:.3f}")
+</code></pre></li>
+<li><b>무엇을 배웠나.</b> 열쇠 10종류의 질의와 키 사이의 점곱을 $10 \times 10$ 그림으로 그리고, 값 부분이 점수에 주는 영향도 본다. 이어서 정답 칸을 마스크로 가리면 정확도가 어떻게 되는지 확인하라.
+<pre class="run"><code>S = P["Q"] @ P["K"].T / np.sqrt(D)                               # (10, 18)
+fig, ax = plt.subplots(figsize=(7, 3.8))
+im = ax.imshow(S, cmap="RdBu", vmin=-np.abs(S).max(), vmax=np.abs(S).max())
+ax.axvline(NK - 0.5, color="k", lw=1)
+ax.set_xlabel("칸의 성분 (왼쪽: 열쇠 0~9, 오른쪽: 값 0~7)")
+ax.set_ylabel("질문한 열쇠")
+plt.colorbar(im, label="점수")
+plt.show()
+
+X, q, y, pos = make_batch(2000, np.random.default_rng(9))
+b = np.arange(len(y))
+mask = np.ones((len(y), T), dtype=bool)
+# TODO: 정답이 있는 칸을 False로 바꾼다
+score = np.einsum("bd,btd->bt", q @ P["Q"], X @ P["K"]) / np.sqrt(D)
+a = softmax(np.where(mask, score, -np.inf))
+z = np.einsum("bt,btd->bd", a, X @ P["V"]) @ P["O"]
+print("정확도:", (z.argmax(1) == y).mean())
+</code></pre></li>
+</ol>
+<details class="sol"><summary>참고 답안</summary>
+<pre><code class="language-python"># 2. 역전파
+da = np.einsum("btd,bd->bt", V, dc)
+ds = a * (da - (a * da).sum(axis=1, keepdims=True))
+
+# 4. 정답 칸 가리기
+mask[b, pos] = False</code></pre>
+<p>실행 결과와 해석:</p>
+<ul>
+  <li><b>기울기 검사.</b> 네 행렬의 상대 오차가 모두 $10^{-8}$보다 작다.</li>
+  <li><b>학습.</b> 100스텝 만에 정확도 100%에 이른다. 그때 맞는 칸의 가중치는 평균 0.82이고, 1,000스텝에서 0.90까지 오른다. 같은 모델의 가중치를 균등하게 바꾸면 36.5%로 떨어진다. 목록에 있는 값을 모두 섞어 보면 가장 많이 나온 값을 고르는 정도밖에 할 수 없다. 찾는 일은 전부 가중치가 한다.</li>
+  <li><b>점수 행렬.</b> 열쇠 부분의 대각선만 3.6~4.0으로 크고 나머지는 평균 −0.4다. "질문한 열쇠와 같은 열쇠가 적힌 칸"에 높은 점수를 주도록 $W_Q$와 $W_K$가 맞춰졌다. 값 부분은 0에 가깝다. 값이 무엇이든 찾는 데는 상관없으므로 키가 값을 무시하게 된 것이다. 키와 값을 다른 행렬로 만드는 이유가 여기 있다.</li>
+  <li><b>정답 칸 가리기.</b> 정확도가 12.7%로, 찍는 수준(12.5%)이다. 남은 다섯 칸에는 답에 관한 정보가 전혀 없기 때문이다. 마스크가 정보를 완전히 막는다는 것도 확인된다.</li>
+</ul>
+</details>
+</section>
