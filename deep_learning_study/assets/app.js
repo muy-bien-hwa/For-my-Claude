@@ -386,9 +386,23 @@
   }
 
   /* ---------- 확인 문제 ---------- */
+  /* 정답의 자리를 고르게 섞는다. 날짜를 시드로 쓰므로 다시 열어도 순서가 같다. */
+  function spreadAnswers(qs, n) {
+    let h = (Number(n) || 0) * 2654435761 + 97 >>> 0;
+    const rnd = k => { h = Math.imul(h ^ h >>> 15, 2246822519) + 0x9e3779b9 >>> 0; return (h ^ h >>> 13) >>> 0 > 0 ? ((h ^ h >>> 13) >>> 0) % k : 0; };
+    let bag = [];
+    return qs.map(q => {
+      const m = q.o.length;
+      if (!bag.some(v => v < m)) { bag = [0, 1, 2, 3]; for (let i = 3; i > 0; i--) { const j = rnd(i + 1); [bag[i], bag[j]] = [bag[j], bag[i]]; } }
+      const at = bag.splice(bag.findIndex(v => v < m), 1)[0];
+      const o = q.o.filter((_, i) => i !== q.a); o.splice(at, 0, q.o[q.a]);
+      return { ...q, o, a: at };
+    });
+  }
   function mountQuiz(script, n) {
     let qs;
     try { qs = JSON.parse(script.textContent); } catch (e) { console.error('quiz', e); return; }
+    qs = spreadAnswers(qs, n);
     const wrap = document.createElement('div'); wrap.className = 'quiz';
     let answered = 0, right = 0;
     const score = document.createElement('div'); score.className = 'quiz-score';
