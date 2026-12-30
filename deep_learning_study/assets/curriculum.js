@@ -80,5 +80,8 @@ window.CURRICULUM = {
     { day: 56, week: 8, kind: "project", title: "주간 프로젝트 8: 캡스톤 II — 개선·평가·보고", summary: "실험 루프로 모델을 개선하고 최종 평가·오류 분석·보고서까지 완성.", tags: ["캡스톤", "보고서"], viz: [], project: "캡스톤 완성", runtime: "colab", nb: "capstone_template.ipynb" }
   ]
 };
-/* 집필이 끝난 날짜. 나머지는 '준비 중'으로 표시된다. */
-window.CURRICULUM.ready = Array.from({ length: 56 }, (_, i) => i + 1);
+/* 공개하는 날짜. 아직 결과를 채우지 않은 날은 pending에 적으면 '준비 중'으로 표시된다. */
+(function () {
+  const pending = [33, 34, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56];
+  window.CURRICULUM.ready = window.CURRICULUM.days.map(d => d.day).filter(d => !pending.includes(d));
+})();
