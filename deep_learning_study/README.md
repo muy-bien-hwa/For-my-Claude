@@ -19,7 +19,7 @@
 | 7 | 트랜스포머와 LLM: 셀프 어텐션, 트랜스포머, 미니 GPT, BERT, LoRA·RAG, ViT·CLIP | 브라우저 + Colab |
 | 8 | 생성 모델과 실전: VAE, GAN, 확산 모델, 강화학습, 경량화·배포, 캡스톤 | 브라우저 + Colab |
 
-완성된 강의부터 순서대로 공개되며, 아직 준비 중인 날짜는 목차에 "준비 중"으로 표시된다.
+56일의 강의가 모두 공개되어 있다. Colab 노트북의 결과와 그림은 실제로 실행해 얻은 것이고, 실행 환경은 각 강의에 적혀 있다.
 
 ## 기능
 
@@ -84,4 +84,6 @@ python3 deep_learning_study/tools/make_notebooks.py
 
 UCI Machine Learning Repository (CC BY 4.0): Iris (Fisher), Optical Recognition of Handwritten Digits (Alpaydin & Kaynak), Breast Cancer Wisconsin Diagnostic (Wolberg et al.), Wine. scikit-learn 동봉본을 JSON으로 변환했다. 유방암 데이터는 scikit-learn과 달리 y=1이 악성이다.
 
-MNIST (LeCun, Cortes, Burges): 저장소에 포함하지 않고, 노트북을 실행할 때 Keras 배포본(`mnist.npz`)을 내려받아 SHA-256 해시로 확인한다.
+NSMC(네이버 영화 리뷰, CC0 1.0): 욕설·비하·선정적 표현을 거른 표본 3,000개와 단어 벡터만 저장소에 있고, 전체는 노트북이 내려받는다.
+
+저장소에 포함하지 않고 노트북이 실행할 때 공식 배포처에서 내려받는 것: MNIST(LeCun, Cortes, Burges), Fashion-MNIST(Zalando, MIT), CIFAR-10(Krizhevsky), Oxford Flowers102(Nilsback & Zisserman), 사전학습 모델(torchvision ResNet-18, `klue/bert-base`, `intfloat/multilingual-e5-small`, `Qwen/Qwen2.5-1.5B-Instruct`, `openai/clip-vit-base-patch32`).
