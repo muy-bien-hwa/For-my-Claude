@@ -99,7 +99,58 @@ plt.xlabel("estimated gradient (16 samples)"); plt.ylabel("count"); plt.legend()
 <section class="project" data-title="같은 구조의 오토인코더와 VAE를 학습해 잠재 공간을 비교하고, 새 숫자를 만들기" data-min="70">
 <p class="lead">손글씨 숫자를 숫자 두 개로 압축하는 오토인코더와 VAE를 만들어 잠재 공간의 모양을 비교한다. 표준정규분포에서 뽑은 $z$로 숫자가 만들어지는지, 잠재 차원과 $\beta$가 무엇을 바꾸는지 실험한다.</p>
 <p><a class="colab" data-nb="d50_vae.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<ol class="steps">
+  <li><b>모델과 손실.</b> 인코더와 디코더는 완전연결층으로 된 784 → 512 → 256 → $z$ → 256 → 512 → 784 구조다. 픽셀마다 이진 교차 엔트로피를 더한 것이 복원 오차다. KL의 식은 표본 20만 개의 평균(몬테카를로)과 비교해 확인한다(식 0.748, 표본 평균 0.746).
+<pre><code class="language-python">def losses(model, x):
+    """이미지 하나당 (복원 손실, KL)의 평균"""
+    logits, mu, logvar = model(x)                         # z = mu + exp(0.5 * logvar) * eps
+    rec = F.binary_cross_entropy_with_logits(logits, x, reduction="sum") / len(x)
+    kl = -0.5 * (1 + logvar - mu ** 2 - logvar.exp()).sum() / len(x)
+    return rec, kl</code></pre></li>
+  <li><b>2차원 잠재 공간.</b> 잠재 차원을 2로 하고 오토인코더와 VAE를 똑같이 20에폭 학습한 뒤, 테스트 이미지 1만 장의 코드를 찍는다.
+<figure class="fig">
+<img src="assets/img/day50_latent.png" width="1300" height="728" alt="오토인코더와 VAE의 2차원 잠재 코드" loading="lazy">
+<figcaption>색은 숫자다. 레이블은 학습에 쓰지 않았는데도 같은 숫자끼리 모인다. 두 그림의 축 범위가 다르다.</figcaption>
+</figure>
+<p>둘 다 숫자끼리 모이지만 놓인 모양이 다르다. 오토인코더의 코드는 가로 −20~20, 세로 −32~23에 불규칙하게 퍼져 있고 숫자 1은 저 멀리 떨어져 있다. VAE의 코드는 표준편차가 1.13과 1.08로 표준정규분포에 가깝고, 숫자들이 원점 둘레를 나눠 가진다.</p></li>
+  <li><b>새 숫자 만들기.</b> $z$를 2,000개 뽑아 디코더에 넣고, 따로 학습한 숫자 분류기(정확도 97.4%)로 평가한다. "치우침"은 숫자의 비율이 10%씩 고르게 나온 것과 얼마나 다른지를 0~0.9로 나타낸 값이다.
+<table>
+  <thead><tr><th>모델과 뽑는 분포</th><th>확신도 0.9 이상</th><th>치우침</th><th>숫자별 개수의 범위</th></tr></thead>
+  <tbody><tr><td>오토인코더, $\mathcal{N}(0, I)$</td><td>71%</td><td>0.46</td><td>0~580</td></tr><tr><td>오토인코더, 코드에 맞춘 정규분포</td><td>74%</td><td>0.28</td><td>87~478</td></tr><tr><td><b>VAE, $\mathcal{N}(0, I)$</b></td><td>65%</td><td>0.12</td><td>109~333</td></tr></tbody>
+</table>
+<figure class="fig">
+<img src="assets/img/day50_samples.png" width="1300" height="395" alt="오토인코더와 VAE로 만든 숫자" loading="lazy">
+<figcaption>차례로 뽑은 표본 12개씩. 위부터 표의 세 줄과 같은 순서다.</figcaption>
+</figure>
+<p>결과는 예상과 조금 다르다. 2차원에서는 오토인코더의 표본도 하나하나는 알아볼 만하고, 확신도는 오히려 VAE보다 높다. 문제는 <b>무엇이 나오는가</b>다. 표준정규분포에서 뽑으면 1은 한 번도 나오지 않고(0개) 4와 6이 절반을 넘는다(580개, 504개). 코드의 평균과 공분산을 맞춰 주면 나아지지만 여전히 치우친다. VAE는 아무 조정 없이도 열 숫자를 가장 고르게 낸다. 생성 모델은 그럴듯한 표본이 아니라 <b>데이터와 같은 분포</b>를 내야 하고, KL이 하는 일이 그것이다.</p></li>
+  <li><b>잠재 공간 지도.</b> VAE의 잠재 평면을 격자로 나눠 칸마다 디코더의 출력을 그린다.
+<figure class="fig">
+<img src="assets/img/day50_map.png" width="760" height="742" alt="VAE 잠재 공간의 16×16 지도" loading="lazy">
+<figcaption>옆 칸으로 갈수록 숫자의 모양이 조금씩 변한다. 숫자와 숫자의 경계에서는 둘을 섞은 듯한 모양이 나온다.</figcaption>
+</figure></li>
+  <li><b>잠재 차원.</b> 2차원은 그리기에 좋지만 숫자의 모양을 담기에는 좁다. "쓰인 차원"은 KL이 0.1보다 큰 차원의 수다.
+<table>
+  <thead><tr><th>잠재 차원</th><th>복원 오차</th><th>KL</th><th>합 (작을수록 좋다)</th><th>쓰인 차원</th><th>표본 확신도 0.9 이상</th></tr></thead>
+  <tbody><tr><td>2</td><td>136.3</td><td>6.7</td><td>143.0</td><td>2</td><td>65%</td></tr><tr><td>8</td><td>89.2</td><td>16.4</td><td>105.6</td><td>8</td><td>53%</td></tr><tr><td>20</td><td>80.9</td><td>20.5</td><td>101.3</td><td>13</td><td>49%</td></tr><tr><td>50</td><td>82.4</td><td>19.6</td><td>102.0</td><td>12</td><td>50%</td></tr></tbody>
+</table>
+<figure class="fig">
+<img src="assets/img/day50_recon.png" width="1300" height="501" alt="원본, 2차원 복원, 20차원 복원, 20차원 표본" loading="lazy">
+<figcaption>위부터 원본, 2차원 VAE의 복원, 20차원 VAE의 복원, 20차원 VAE로 만든 새 숫자.</figcaption>
+</figure>
+<p>차원을 20으로 늘리면 복원 오차가 136.3에서 80.9로 크게 준다. 4를 9처럼 그리던 복원도 바로잡힌다. 50차원으로 늘려도 12개만 쓰인다. 필요 없는 차원은 KL을 0으로 만드는 편이 이득이라 모델이 스스로 꺼 버린다. 반면 표본의 확신도는 2차원의 65%에서 50% 안팎으로 낮아진다. 넓은 공간에서는 학습 이미지의 코드가 표준정규분포를 빈틈없이 채우기가 더 어렵기 때문이다. <b>복원이 좋아진다고 생성이 좋아지는 것은 아니다.</b></p></li>
+  <li><b>보간.</b> 숫자 3과 8의 코드를 잇는 직선을 따라간다.
+<figure class="fig">
+<img src="assets/img/day50_interp.png" width="1300" height="316" alt="픽셀을 섞은 것과 잠재 공간의 보간" loading="lazy">
+<figcaption>위는 두 이미지의 픽셀을 섞은 것으로, 가운데에서 두 숫자가 겹쳐 보인다. 아래는 잠재 공간의 보간으로, 획 하나하나가 움직이며 모양이 바뀐다.</figcaption>
+</figure></li>
+  <li><b>β의 효과</b>(잠재 차원 20).
+<table>
+  <thead><tr><th>β</th><th>복원 오차</th><th>KL</th><th>표본 확신도 0.9 이상</th></tr></thead>
+  <tbody><tr><td>0.1</td><td>69.0</td><td>53.1</td><td>26%</td></tr><tr><td>1</td><td>80.9</td><td>20.5</td><td>49%</td></tr><tr><td>5</td><td>123.2</td><td>6.5</td><td>55%</td></tr></tbody>
+</table>
+<p>β = 0.1은 복원이 가장 좋지만 표본의 품질이 가장 낮다. β = 5는 반대다. KL이 6.5까지 줄어 $z$에 담긴 정보가 적고 복원은 흐리지만, 표준정규분포와 잘 맞아 표본은 알아보기 쉽다. (β = 0.1과 5는 10에폭, β = 1은 20에폭 학습한 값이다.)</p></li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>이 페이지의 수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU 한 코어로 실행했고 약 12분이 걸렸다. GPU에서는 난수가 달라 잠재 공간의 방향과 배치가 다르게 나온다.</p></div>
 </section>
 
 <h2 data-min="5" data-kind="review">정리</h2>

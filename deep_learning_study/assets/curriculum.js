@@ -82,6 +82,6 @@ window.CURRICULUM = {
 };
 /* 공개하는 날짜. 아직 결과를 채우지 않은 날은 pending에 적으면 '준비 중'으로 표시된다. */
 (function () {
-  const pending = [33, 34, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56];
+  const pending = [33, 45, 46, 47, 48, 49, 51, 52, 54, 55, 56];
   window.CURRICULUM.ready = window.CURRICULUM.days.map(d => d.day).filter(d => !pending.includes(d));
 })();

@@ -83,9 +83,109 @@
 bottleneck 1x1-3x3-1x1           가중치    69,632개   곱셈-덧셈    218.4M
 depthwise 3x3 + pointwise 1x1    가중치    67,840개   곱셈-덧셈    212.7M</code></pre>
 
-<h2 data-min="10" data-kind="practice">초기화 직후의 기울기 흐름</h2>
-<p>노트북 3절은 학습 전의 평범한 망-56과 ResNet-56에 같은 배치를 넣고 역전파해, 블록마다 출력에 대한 기울기의 크기(제곱평균제곱근)를 잰다.</p>
-{{RES:grad}}
+<h2 data-min="15" data-kind="concept">지름길이 여는 여러 갈래의 길</h2>
+<p>잔차 블록을 펼쳐 쓰면 ResNet의 다른 모습이 보인다. 블록 두 개의 출력은</p>
+<p>$$x_2 = x_1 + F_2(x_1) = x_0 + F_1(x_0) + F_2\big(x_0 + F_1(x_0)\big)$$</p>
+<p>이다. 신호가 블록마다 "지름길"과 "변환" 중 하나를 고르는 셈이라, 블록이 $n$개면 입력에서 출력까지의 길이 $2^n$개다. 평범한 망에는 모든 층을 거치는 길 하나뿐이다. Veit 등(2016)은 이 관점으로 두 가지를 보였다.</p>
+<ul>
+  <li><b>블록 하나를 빼도 무너지지 않는다.</b> 학습이 끝난 ResNet에서 블록 하나를 지워도 오차가 조금만 늘었다. 길의 절반은 그대로 남기 때문이다. VGG에서 층 하나를 지우면 거의 무작위 추측이 되었다.</li>
+  <li><b>기울기는 짧은 길로 흐른다.</b> 블록 54개짜리 망에서 길의 대부분은 27개 안팎의 블록을 지나지만, 학습에 쓰이는 기울기의 대부분은 10~34층짜리 짧은 길에서 왔다. 아주 깊은 망을 학습한다기보다 적당한 깊이의 망 여럿을 함께 학습하는 것에 가깝다.</li>
+</ul>
+<div class="box ex" data-title="길의 수와 길이"><p>블록 9개(20층)인 ResNet의 길은 $2^9 = 512$개다. 변환을 정확히 $k$번 지나는 길은 $\binom{9}{k}$개이므로 4번이나 5번 지나는 길이 각각 126개로 가장 많고, 아홉 블록을 모두 지나는 길은 하나뿐이다.</p></div>
+
+<h2 data-min="25" data-kind="practice">초기화 직후의 기울기 흐름</h2>
+<p>학습하기 전에 기울기가 층을 따라 어떻게 변하는지 본다. 완전연결층을 쌓은 망에서 정규화와 잔차 연결을 켜고 끄며, 출력 쪽 기울기의 크기에 대한 입력 쪽 기울기의 크기의 비를 잰다. 1에 가까울수록 모든 층이 비슷한 크기의 신호를 받는다.</p>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def grad_ratio(depth, residual, norm, n=128, B=64, seed=0):
+    """층마다 기울기의 크기 (0번이 입력 쪽, 마지막이 출력 쪽 = 1)"""
+    rng = np.random.default_rng(seed)
+    W = [rng.normal(0, np.sqrt(2 / n), (n, n)) for _ in range(depth)]       # He 초기화
+    x, cache = rng.standard_normal((B, n)), []
+    for w in W:                                                          # 순전파
+        z = x @ w
+        sd = z.std(0) + 1e-5 if norm else 1.0
+        zn = (z - z.mean(0)) / sd if norm else z                         # 배치 정규화
+        cache.append((sd, zn))
+        a = np.maximum(zn, 0)
+        x = x + a if residual else a
+    g = rng.standard_normal(x.shape) / np.sqrt(x.size)                   # 출력의 기울기
+    size = [np.linalg.norm(g)]
+    for w, (sd, zn) in zip(W[::-1], cache[::-1]):                          # 역전파
+        d = g * (zn &gt; 0)
+        if norm:
+            d = (d - d.mean(0) - zn * (d * zn).mean(0)) / sd
+        g = g + d @ w.T if residual else d @ w.T
+        size.append(np.linalg.norm(g))
+    return np.array(size[::-1]) / size[0]
+
+print("깊이  정규화  잔차     입력 쪽 / 출력 쪽 기울기")
+for depth in (10, 56):
+    for norm in (False, True):
+        for res in (False, True):
+            r = grad_ratio(depth, res, norm)
+            mark = lambda b: "O" if b else "-"
+            print(f"{depth:3d}     {mark(norm)}      {mark(res)}      {r[0]:12.3g}")
+            if depth == 56:
+                name = ("norm" if norm else "no norm") + (" + residual" if res else "")
+                plt.semilogy(r, label=name)
+plt.xlabel("layer (0 = input side)"); plt.ylabel("gradient size (output = 1)")
+plt.legend(); plt.show()
+</code></pre>
+<ul>
+  <li><b>정규화만 있는 평범한 망</b>은 기울기가 사라지는 것이 아니라 입력 쪽으로 갈수록 <b>커진다</b>. 층마다 약 1.2배씩, 56층이면 1만 배를 넘는다. 모든 층에 알맞은 학습률 하나를 찾을 수 없다. 배치 정규화가 순전파의 크기를 맞춰 주어도 역전파의 크기까지 맞춰 주지는 않는다.</li>
+  <li><b>잔차 연결만</b> 넣으면 더 나쁘다. 층마다 값을 더하기만 하므로 순전파와 역전파가 모두 지수적으로 커진다.</li>
+  <li><b>둘을 함께</b> 쓰면 56층에서도 비가 십여 배에 그친다. 지름길로는 기울기가 그대로 지나가고, 변환 쪽은 정규화가 크기를 붙잡아 준다.</li>
+  <li>정규화도 잔차도 없는 망의 비가 1에 가까운 것은 He 초기화 덕분이다(24일차). 다만 학습이 시작되어 가중치가 바뀌면 이 균형은 바로 깨진다.</li>
+</ul>
+<p>노트북 3절은 실제 합성곱 망에서 같은 것을 잰다. 배치 하나를 넣고 역전파해 블록마다 출력에 대한 기울기의 크기(제곱평균제곱근)를 비교한다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 260" width="640" role="img" aria-label="초기화 직후 블록별 기울기의 크기">
+  <g font-size="12">
+  <line x1="62" y1="214.0" x2="624" y2="214.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="218.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-6</tspan></text>
+  <line x1="62" y1="174.0" x2="624" y2="174.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="178.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-5</tspan></text>
+  <line x1="62" y1="134.0" x2="624" y2="134.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="138.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-4</tspan></text>
+  <line x1="62" y1="94.0" x2="624" y2="94.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="98.0" text-anchor="end" class="s-txm" font-size="11">0.001</text>
+  <line x1="62" y1="54.0" x2="624" y2="54.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="58.0" text-anchor="end" class="s-txm" font-size="11">0.01</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">0.1</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="230" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="148.5" y1="14" x2="148.5" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="148.5" y="230" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="234.9" y1="14" x2="234.9" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="234.9" y="230" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="230" text-anchor="middle" class="s-txm" font-size="11">14</text>
+  <line x1="429.5" y1="14" x2="429.5" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="429.5" y="230" text-anchor="middle" class="s-txm" font-size="11">18</text>
+  <line x1="515.9" y1="14" x2="515.9" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="515.9" y="230" text-anchor="middle" class="s-txm" font-size="11">22</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="230" text-anchor="middle" class="s-txm" font-size="11">27</text>
+  <rect x="62" y="14" width="562" height="200" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,54.1 83.6,61.6 105.2,68.2 126.8,74.0 148.5,78.1 170.1,82.8 191.7,88.0 213.3,93.9 234.9,102.5 256.5,103.5 278.2,109.4 299.8,114.5 321.4,119.8 343.0,125.5 364.6,131.1 386.2,136.0 407.8,137.7 429.5,144.9 451.1,144.1 472.7,148.7 494.3,151.6 515.9,154.6 537.5,159.1 559.2,164.2 580.8,167.8 602.4,173.0 624.0,177.0" class="s-red" stroke-width="2" fill="none"/>
+  <g class="s-redf"><circle cx="62.0" cy="54.1" r="2.6"/><circle cx="83.6" cy="61.6" r="2.6"/><circle cx="105.2" cy="68.2" r="2.6"/><circle cx="126.8" cy="74.0" r="2.6"/><circle cx="148.5" cy="78.1" r="2.6"/><circle cx="170.1" cy="82.8" r="2.6"/><circle cx="191.7" cy="88.0" r="2.6"/><circle cx="213.3" cy="93.9" r="2.6"/><circle cx="234.9" cy="102.5" r="2.6"/><circle cx="256.5" cy="103.5" r="2.6"/><circle cx="278.2" cy="109.4" r="2.6"/><circle cx="299.8" cy="114.5" r="2.6"/><circle cx="321.4" cy="119.8" r="2.6"/><circle cx="343.0" cy="125.5" r="2.6"/><circle cx="364.6" cy="131.1" r="2.6"/><circle cx="386.2" cy="136.0" r="2.6"/><circle cx="407.8" cy="137.7" r="2.6"/><circle cx="429.5" cy="144.9" r="2.6"/><circle cx="451.1" cy="144.1" r="2.6"/><circle cx="472.7" cy="148.7" r="2.6"/><circle cx="494.3" cy="151.6" r="2.6"/><circle cx="515.9" cy="154.6" r="2.6"/><circle cx="537.5" cy="159.1" r="2.6"/><circle cx="559.2" cy="164.2" r="2.6"/><circle cx="580.8" cy="167.8" r="2.6"/><circle cx="602.4" cy="173.0" r="2.6"/><circle cx="624.0" cy="177.0" r="2.6"/></g>
+  <polyline points="62.0,126.4 83.6,134.6 105.2,139.8 126.8,144.4 148.5,147.6 170.1,150.4 191.7,153.3 213.3,155.8 234.9,157.2 256.5,141.9 278.2,149.0 299.8,154.1 321.4,158.0 343.0,161.4 364.6,164.0 386.2,166.4 407.8,168.0 429.5,169.2 451.1,153.6 472.7,160.1 494.3,164.7 515.9,168.2 537.5,170.5 559.2,172.7 580.8,174.5 602.4,175.7 624.0,176.2" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="126.4" r="2.6"/><circle cx="83.6" cy="134.6" r="2.6"/><circle cx="105.2" cy="139.8" r="2.6"/><circle cx="126.8" cy="144.4" r="2.6"/><circle cx="148.5" cy="147.6" r="2.6"/><circle cx="170.1" cy="150.4" r="2.6"/><circle cx="191.7" cy="153.3" r="2.6"/><circle cx="213.3" cy="155.8" r="2.6"/><circle cx="234.9" cy="157.2" r="2.6"/><circle cx="256.5" cy="141.9" r="2.6"/><circle cx="278.2" cy="149.0" r="2.6"/><circle cx="299.8" cy="154.1" r="2.6"/><circle cx="321.4" cy="158.0" r="2.6"/><circle cx="343.0" cy="161.4" r="2.6"/><circle cx="364.6" cy="164.0" r="2.6"/><circle cx="386.2" cy="166.4" r="2.6"/><circle cx="407.8" cy="168.0" r="2.6"/><circle cx="429.5" cy="169.2" r="2.6"/><circle cx="451.1" cy="153.6" r="2.6"/><circle cx="472.7" cy="160.1" r="2.6"/><circle cx="494.3" cy="164.7" r="2.6"/><circle cx="515.9" cy="168.2" r="2.6"/><circle cx="537.5" cy="170.5" r="2.6"/><circle cx="559.2" cy="172.7" r="2.6"/><circle cx="580.8" cy="174.5" r="2.6"/><circle cx="602.4" cy="175.7" r="2.6"/><circle cx="624.0" cy="176.2" r="2.6"/></g>
+  <rect x="494.8" y="18" width="115.2" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="500.8" y1="30" x2="524.8" y2="30" class="s-red" stroke-width="2"/>
+  <text x="530.8" y="34" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="500.8" y1="48" x2="524.8" y2="48" class="s-ac" stroke-width="2"/>
+  <text x="530.8" y="52" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="252" text-anchor="middle" class="s-txm">블록 (1 = 입력 쪽)</text>
+  <text x="14" y="114.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 114.0)">기울기의 크기</text>
+  </g>
+</svg>
+<figcaption>초기화 직후, 블록 27개의 출력에 대한 기울기의 크기(세로축은 로그). 평범한 망은 입력 쪽이 출력 쪽의 1,180배, ResNet은 18배다.</figcaption>
+</figure>
+<p>NumPy 실험과 같은 모양이다. 평범한 망의 기울기는 블록마다 일정한 비율로 커져 로그 축에서 직선이 되고, ResNet은 블록 9개를 지나는 동안 네댓 배쯤 커지는 데 그친다(10번과 19번 블록에서 꺾이는 것은 해상도와 채널 수가 바뀌는 곳이기 때문이다). 흔히 "깊은 망은 기울기가 사라져서 학습되지 않는다"고 하지만, He 초기화와 배치 정규화를 쓰는 망에서는 층마다 기울기의 크기가 크게 다른 것이 문제다.</p>
 
 <h2 data-min="5" data-kind="review">정리</h2>
 <div class="box key"><ul>
