@@ -460,7 +460,7 @@ matplotlib.rcParams['figure.dpi'] = 96
 import matplotlib.pyplot as plt
 from pyodide.http import open_url as _open_url
 def load_data(name):
-    """강의용 실제 데이터 (UCI, CC BY 4.0): digits, iris, breast_cancer, wine"""
+    """강의용 실제 데이터. UCI(CC BY 4.0): digits, iris, breast_cancer, wine / NSMC(CC0): nsmc_small, nsmc_w2v"""
     d = _json.loads(_open_url(f"assets/data/{name}.json").read())
     for k in ("X", "y", "images"):
         if k in d: d[k] = _np.array(d[k])
