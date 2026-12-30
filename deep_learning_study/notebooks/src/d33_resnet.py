@@ -123,8 +123,12 @@ for n in (3, 9):
 # %%
 def block_grad_norms(model, x, y):
     outs = []
-    hooks = [b.register_forward_hook(lambda m, i, o: (o.retain_grad(), outs.append(o)))
-             for b in model.blocks]
+
+    def keep(module, inputs, output):                    # 훅이 값을 돌려주면 층의 출력이 그 값으로 바뀐다
+        output.retain_grad()                             # 그래서 아무것도 돌려주지 않는다(None)
+        outs.append(output)
+
+    hooks = [b.register_forward_hook(keep) for b in model.blocks]
     model.train()
     F.cross_entropy(model(x), y).backward()
     for h in hooks:

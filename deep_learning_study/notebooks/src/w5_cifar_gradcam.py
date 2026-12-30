@@ -315,11 +315,11 @@ print("가장 많이 헷갈린 쌍:", [f"{CLASSES[i]}→{CLASSES[j]}: {n}" for n
 # %% [markdown]
 # ## 7. Grad-CAM
 #
-# Grad-CAM은 합성곱 층의 특성 맵 $A^k$(채널 $k$)와, 클래스 점수 $y^c$를 그 특성 맵으로 미분한 기울기를 쓴다. 보통 마지막 합성곱 층을 쓰지만, ResNet-9의 마지막 출력은 4×4로 너무 거칠어서 layer3의 첫 합성곱 출력(8×8)을 쓴다.
+# Grad-CAM은 합성곱 층의 특성 맵 $A^k$(채널 $k$)와, 클래스 점수 $y^c$를 그 특성 맵으로 미분한 기울기를 쓴다. 층은 마지막 합성곱 단계인 `layer3`의 출력(512 × 4 × 4)을 쓴다. 뒤쪽 층일수록 해상도는 낮지만 "귀", "바퀴"처럼 클래스와 직접 이어지는 특징을 담는다.
 #
 # 1. 채널 가중치: 기울기를 공간에 대해 평균한다. $\alpha_k = \frac{1}{HW}\sum_{i,j} \frac{\partial y^c}{\partial A^k_{ij}}$
 # 2. 지도: 특성 맵의 가중합에 ReLU를 씌운다. $L = \mathrm{ReLU}\left(\sum_k \alpha_k A^k\right)$
-# 3. 8×8 지도를 32×32로 키워 이미지 위에 겹친다.
+# 3. 4×4 지도를 32×32로 키워 이미지 위에 겹친다.
 #
 # 특성 맵과 기울기는 **훅(hook)**으로 꺼낸다. 순전파 훅은 층의 출력을, 텐서 훅은 그 출력에 대한 기울기를 저장한다.
 
@@ -349,7 +349,7 @@ class GradCAM:
         return cam[:, 0].detach(), logits.softmax(1).detach()
 
 
-gradcam = GradCAM(model, model.layer3[0])                    # 512 × 8 × 8 특성 맵 (풀링 전)
+gradcam = GradCAM(model, model.layer3)                       # 512 × 4 × 4 특성 맵
 idx = torch.arange(0, 10000, 625)[:16]
 cam, prob = gradcam(x_test[idx])
 fig, axs = plt.subplots(2, 16, figsize=(16, 2.6))
@@ -383,6 +383,33 @@ for ax, name in zip(axs[1:], ["dog", "cat", "deer"]):
 for ax in axs:
     ax.axis("off")
 plt.show()
+
+# %% [markdown]
+# **지도가 맞는지 재기.** 지도가 정말 판단의 근거를 짚었다면, 그 부분을 가렸을 때 예측한 클래스의 확률이 많이 떨어져야 한다. 지도의 값이 큰 25%의 픽셀을 평균색으로 가리고 확률을 다시 잰다. 비교 대상은 무작위 덩어리, 이미지 가운데, 그리고 한 단계 앞 층(8×8)의 지도다.
+
+# %%
+def hide(x, score, frac=0.25):
+    """score가 큰 픽셀 25%를 0(평균색)으로 가린다"""
+    m = torch.ones(len(x), 1024, device=device)
+    m.scatter_(1, score.flatten(1).topk(int(frac * 1024), dim=1).indices, 0.0)
+    return x * m.view(-1, 1, 32, 32)
+
+
+xs, g = x_test[:240], torch.Generator().manual_seed(0)
+cam_last, p0 = gradcam(xs)
+cam_early, _ = GradCAM(model, model.layer3[0])(xs)
+target = p0.argmax(1)
+blob = F.interpolate(torch.rand(len(xs), 1, 8, 8, generator=g), size=32, mode="bilinear")[:, 0].to(device)
+yy, xx = torch.meshgrid(torch.arange(32.0), torch.arange(32.0), indexing="ij")
+center = -((yy - 15.5) ** 2 + (xx - 15.5) ** 2).expand(len(xs), 32, 32).to(device)
+model.eval()
+with torch.no_grad():
+    prob_of = lambda z: model(z).softmax(1).gather(1, target[:, None]).mean().item()
+    print(f"가리지 않음            {prob_of(xs):.3f}")
+    for name, sc in [("무작위 덩어리", blob), ("이미지 가운데", center), ("Grad-CAM layer3[0]", cam_early), ("Grad-CAM layer3", cam_last)]:
+        empty = (sc.amax((1, 2)) < 1e-6).float().mean().item() if "CAM" in name else 0.0
+        print(f"{name:18s} 가림 {prob_of(hide(xs, sc + 1e-6 * torch.rand(sc.shape, device=device))):.3f}" + (f"   빈 지도 {empty:.1%}" if "CAM" in name else ""))
+model.train()
 
 # %% [markdown]
 # ## 8. 저장
