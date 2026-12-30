@@ -25,6 +25,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_nsmc_small import BAD_RE, NYEON_OK  # noqa: E402
 
+# 정규화로 소문자가 되거나 가려진 비속어 (BAD는 원문 기준이라 따로 거른다)
+EXTRA_PART, EXTRA_WORD = re.compile('m창|oo|조낸|드럽|망할|열라'), {'개', '씨'}
 DIM, WIN, K, EPOCHS, MIN_COUNT, KEEP, MAPN = 64, 3, 5, 5, 10, 4000, 360
 
 
@@ -98,6 +100,8 @@ def main(paths):
     for ws, y in docs:
         (pos if y == 1 else neg).update(set(ws))
     def word_ok(w):
+        if EXTRA_PART.search(w) or w in EXTRA_WORD:
+            return False
         if BAD_RE.search(w) or BAD_RE.search(re.sub('[^가-힣ㄱ-ㅎㅏ-ㅣ]', '', w)):
             return False
         return all(i > 0 and w[i - 1] in NYEON_OK for i, ch in enumerate(w) if ch == '년')

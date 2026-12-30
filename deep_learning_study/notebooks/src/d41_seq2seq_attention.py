@@ -1,7 +1,7 @@
 # %% [markdown]
 # # 41일차: Seq2Seq와 어텐션 — 날짜 형식 변환기
 #
-# 딥러닝 8주 과정 41일차 실습 노트북이다. "2024년 3월 5일", "March 5, 2024", "24.03.05"처럼 여러 형식으로 쓴 날짜를 "2024-03-05"로 바꾸는 문자 단위 Seq2Seq 모델을 만든다. 인코더의 마지막 상태 하나만 넘기는 모델과 어텐션을 쓰는 모델을 비교하고, 어텐션 가중치를 그려 모델이 출력의 각 글자를 만들 때 입력의 어디를 보는지 확인한다.
+# 딥러닝 8주 과정 41일차 실습 노트북이다. "2024년 3월 5일", "March 5, 2024", "24.03.05"처럼 여러 형식으로 쓴 날짜를 "2024-03-05"로 바꾸는 문자 단위 Seq2Seq 모델을 만든다. 인코더의 마지막 상태 하나만 넘기는 모델과 어텐션을 쓰는 모델을 비교하고, 어텐션 가중치를 그려 모델이 출력의 각 글자를 만들 때 입력의 어디를 보는지 확인한다. 이어서 숫자열 뒤집기 과제로 입력이 길어질 때 정보 병목이 어떻게 나타나는지 잰다.
 #
 # - **런타임**: CPU로 충분하다(GPU면 더 빠르다). 전체 실행에 CPU에서 10분 안팎 걸린다.
 # - **그래프**: Colab에는 한글 글꼴이 없어 그래프의 축 이름과 범례는 영어로 쓴다. 한글 입력은 그래프에서 로마자로 바꿔 표시한다.
@@ -106,8 +106,12 @@ class Encoder(nn.Module):
         self.rnn = nn.GRU(emb, hidden, batch_first=True, bidirectional=True)
 
     def forward(self, x):
-        h, h_n = self.rnn(self.emb(x))                         # h: (B, S, 2H)
-        return h, torch.cat([h_n[0], h_n[1]], dim=1)          # 마지막 상태 (B, 2H)
+        # 패딩을 건너뛴다. 그러지 않으면 마지막 상태가 패딩까지 읽은 상태가 된다
+        packed = nn.utils.rnn.pack_padded_sequence(self.emb(x), (x != 0).sum(1).cpu(),
+                                                   batch_first=True, enforce_sorted=False)
+        h, h_n = self.rnn(packed)
+        h, _ = nn.utils.rnn.pad_packed_sequence(h, batch_first=True, total_length=x.shape[1])
+        return h, torch.cat([h_n[0], h_n[1]], dim=1)          # (B, S, 2H), 마지막 상태 (B, 2H)
 
 
 class Decoder(nn.Module):
@@ -141,10 +145,10 @@ class Decoder(nn.Module):
 
 
 class Seq2Seq(nn.Module):
-    def __init__(self, attention=True):
+    def __init__(self, V_in, V_out, attention=True):
         super().__init__()
-        self.enc = Encoder(len(in_itos))
-        self.dec = Decoder(len(out_itos), attention=attention)
+        self.enc = Encoder(V_in)
+        self.dec = Decoder(V_out, attention=attention)
 
     def forward(self, x, y):
         """교사 강요: 디코더 입력은 정답을 한 칸 민 것"""
@@ -158,7 +162,7 @@ class Seq2Seq(nn.Module):
         return torch.stack(logits, dim=1)                      # (B, T, V)
 
     @torch.no_grad()
-    def greedy(self, x, T=11):
+    def greedy(self, x, T):
         enc_h, enc_last = self.enc(x)
         st = self.dec.start(enc_h, enc_last, x != 0)
         y = torch.full((x.shape[0],), BOS, dtype=torch.long, device=x.device)
@@ -180,50 +184,60 @@ def decode(ids):
     return s
 
 
-print("파라미터: 어텐션 없음", sum(p.numel() for p in Seq2Seq(False).parameters()),
-      " 어텐션", sum(p.numel() for p in Seq2Seq(True).parameters()))
+def date_model(attention):
+    return Seq2Seq(len(in_itos), len(out_itos), attention).to(device)
+
+
+print("파라미터:", sum(p.numel() for p in date_model(True).parameters()), "(어텐션 층 포함)")
 
 # %% [markdown]
-# ## 3. 학습
+# ## 3. 날짜 변환 학습
 #
-# 두 모델을 같은 조건(Adam, 학습률 0.003, 배치 128, 4,000스텝, 기울기 클리핑 1)으로 학습한다. 500스텝마다 평가 세트의 정확도(출력 10글자가 모두 맞은 비율)를 잰다.
+# 두 모델을 같은 조건(Adam, 학습률 0.003에서 0으로 선형 감소, 배치 128, 1,500스텝, 기울기 클리핑 1)으로 학습한다. 100스텝마다 평가 세트의 정확도(출력 10글자가 모두 맞은 비율)를 잰다.
 
 # %%
-def exact_match(model, X, Y):
-    model.eval()
-    pred, _ = model.greedy(X.to(device))
-    model.train()
-    return np.mean([decode(p) == decode(t) for p, t in zip(pred.cpu().tolist(), Y.tolist())])
-
-
-def train(attention, steps=4000, B=128, seed=0):
-    torch.manual_seed(seed)
-    model = Seq2Seq(attention).to(device)
+def train(model, sample, evaluate, steps, every, seed=0):
+    """sample(생성기) → (x, y) 배치,  evaluate(모델) → 기록할 값"""
     opt = torch.optim.Adam(model.parameters(), lr=3e-3)
+    sched = torch.optim.lr_scheduler.LinearLR(opt, 1.0, 0.0, total_iters=steps)
     g = torch.Generator().manual_seed(seed)
-    curve = []
-    t0 = time.perf_counter()
+    log, t0 = [], time.perf_counter()
     for step in range(1, steps + 1):
-        idx = torch.randint(0, len(X_train), (B,), generator=g)
-        x, y = X_train[idx].to(device), Y_train[idx].to(device)
-        x = x[:, :int((x != 0).sum(1).max())]                  # 배치에서 가장 긴 입력까지만
-        loss = F.cross_entropy(model(x, y).reshape(-1, len(out_itos)), y.reshape(-1))
+        x, y = sample(g)
+        x, y = x.to(device), y.to(device)
+        logits = model(x, y)                                   # 교사 강요
+        loss = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), y.reshape(-1))
         opt.zero_grad()
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
-        if step % 500 == 0:
-            acc = exact_match(model, X_test, Y_test)
-            curve.append((step, loss.item(), acc))
-            print(f"  스텝 {step:5d}  손실 {loss.item():.4f}  평가 정확도 {acc:.4f}  ({time.perf_counter() - t0:.0f}초)")
-    return model, np.array(curve)
+        sched.step()
+        if step % every == 0:
+            log.append((step, loss.item(), evaluate(model)))
+    print(f"  {steps}스텝, {time.perf_counter() - t0:.0f}초")
+    return log
+
+
+def sample_dates(g, B=128):
+    idx = torch.randint(0, len(X_train), (B,), generator=g)
+    x = X_train[idx]
+    return x[:, :int((x != 0).sum(1).max())], Y_train[idx]     # 배치에서 가장 긴 입력까지만
+
+
+def date_accuracy(model):
+    return (model.greedy(X_test.to(device), 11)[0].cpu() == Y_test).all(1).float().mean().item()
 
 
 models, curves = {}, {}
 for att in (False, True):
-    name = "어텐션" if att else "어텐션 없음"
-    print(name)
-    models[att], curves[att] = train(att)
+    print("어텐션" if att else "어텐션 없음")
+    torch.manual_seed(0)
+    models[att] = date_model(att)
+    log = train(models[att], sample_dates, date_accuracy, steps=1500, every=100)
+    curves[att] = np.array(log)
+    for step, loss, acc in log:
+        if step in (100, 200, 300, 500, 1000, 1500):
+            print(f"  스텝 {step:5d}  손실 {loss:.4f}  평가 정확도 {acc:.4f}")
 
 plt.figure(figsize=(6, 3.4))
 for att, c in [(False, "tab:red"), (True, "tab:blue")]:
@@ -236,30 +250,53 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## 4. 어디서 틀리는가
+# ## 4. 정보 병목: 숫자열 뒤집기
 #
-# 형식별, 입력 길이별 정확도를 비교하고 틀린 예를 본다.
+# 날짜는 입력이 짧고 필요한 정보가 숫자 여덟 자리뿐이라 고정 길이 벡터 하나로도 충분하다. 병목을 보려면 담아야 할 정보가 많은 과제가 필요하다. 길이 5, 10, ..., 30의 무작위 숫자열을 거꾸로 출력하게 한다("38152" → "25183"). 길이 $L$의 입력에는 $L$개의 숫자가 모두 필요하므로, 문맥 벡터 하나에 담아야 할 정보가 길이에 비례해 는다. 두 모델을 1,500스텝 학습하고 길이마다 새로 뽑은 숫자열 500개로 정확도를 잰다.
 
 # %%
-lens = np.array([len(s) for s, _, _ in test_pairs])
-fmts = np.array([f for _, _, f in test_pairs])
-res = {}
+LENGTHS = (5, 10, 15, 20, 25, 30)
+FIRST = out_stoi["0"]                                         # 숫자의 번호. 출력 문자 사전을 입력에도 쓴다
+
+
+def digits(B, L, g):
+    x = torch.randint(FIRST, FIRST + 10, (B, L), generator=g)
+    return x, torch.cat([x.flip(1), torch.full((B, 1), EOS)], dim=1)
+
+
+def sample_digits(g, B=128):
+    return digits(B, LENGTHS[int(torch.randint(0, len(LENGTHS), (1,), generator=g))], g)
+
+
+def digit_accuracy(model):
+    """길이별 (전체가 맞은 비율, 글자 정확도)"""
+    out = []
+    for L in LENGTHS:
+        x, y = digits(500, L, torch.Generator().manual_seed(1000 + L))
+        ok = model.greedy(x.to(device), L + 1)[0].cpu() == y
+        out.append((ok.all(1).float().mean().item(), ok.float().mean().item()))
+    return out
+
+
+rev, rev_acc = {}, {}
 for att in (False, True):
-    pred, _ = models[att].eval().greedy(X_test.to(device))
-    res[att] = np.array([decode(p) == t for p, (_, t, _) in zip(pred.cpu().tolist(), test_pairs)])
-    preds = [decode(p) for p in pred.cpu().tolist()]
-    if not att:
-        wrong = [(s, t, p) for (s, t, _), p, ok in zip(test_pairs, preds, res[att]) if not ok]
-print("형식별 정확도 (어텐션 없음 / 어텐션)")
-for f in range(len(FORMATS)):
-    m = fmts == f
-    print(f"  형식 {f}  예: {test_pairs[np.where(m)[0][0]][0]:30s}  {res[False][m].mean():.3f} / {res[True][m].mean():.3f}")
-for lo, hi in [(8, 12), (13, 18), (19, 24), (25, 40)]:
-    m = (lens >= lo) & (lens <= hi)
-    print(f"  입력 길이 {lo:2d}~{hi:2d} ({m.sum():4d}개)  {res[False][m].mean():.3f} / {res[True][m].mean():.3f}")
-print("어텐션 없는 모델이 틀린 예:")
-for s, t, p in wrong[:6]:
-    print(f"  {s:32s} 정답 {t}  예측 {p}")
+    print("어텐션" if att else "어텐션 없음")
+    torch.manual_seed(0)
+    rev[att] = Seq2Seq(len(out_itos), len(out_itos), att).to(device)
+    rev_acc[att] = np.array(train(rev[att], sample_digits, digit_accuracy, steps=1500, every=1500)[-1][2])
+    print("  길이별 전체 정확도:", "  ".join(f"{L}: {a:.3f}" for L, a in zip(LENGTHS, rev_acc[att][:, 0])))
+    print("  길이별 글자 정확도:", "  ".join(f"{L}: {a:.3f}" for L, a in zip(LENGTHS, rev_acc[att][:, 1])))
+
+plt.figure(figsize=(6, 3.4))
+for att, c in [(False, "tab:red"), (True, "tab:blue")]:
+    plt.plot(LENGTHS, rev_acc[att][:, 0], "o-", color=c, label=("attention" if att else "no attention") + ", whole string")
+    plt.plot(LENGTHS, rev_acc[att][:, 1], "s:", color=c, label=("attention" if att else "no attention") + ", per digit")
+plt.xlabel("input length")
+plt.ylabel("accuracy")
+plt.legend(fontsize=8)
+plt.grid(alpha=.3)
+plt.tight_layout()
+plt.show()
 
 # %% [markdown]
 # ## 5. 어텐션 가중치 보기
@@ -276,7 +313,7 @@ def show(s):
 
 examples = ["2024년 3월 5일 화요일", "Tuesday, March 5, 2024", "24.03.05", "5 March 2024"]
 x, _ = to_tensors([(s, "0000-00-00", 0) for s in examples])
-pred, attn = models[True].eval().greedy(x.to(device))
+pred, attn = models[True].greedy(x.to(device), 11)
 fig, axs = plt.subplots(1, 4, figsize=(15, 3.6))
 for k, ax in enumerate(axs):
     n = len(examples[k])
@@ -290,46 +327,42 @@ for k, ax in enumerate(axs):
 plt.tight_layout()
 plt.show()
 for s in examples:
-    print(f"{s:28s} → {decode(models[True].greedy(to_tensors([(s, '0000-00-00', 0)])[0].to(device))[0][0].tolist())}")
+    one = to_tensors([(s, "0000-00-00", 0)])[0].to(device)
+    print(f"{s:28s} → {decode(models[True].greedy(one, 11)[0][0].tolist())}")
 
 # %% [markdown]
 # ## 6. 빔 서치
 #
-# 탐욕적 디코딩은 매 단계 가장 확률이 높은 글자 하나만 고른다. 빔 서치는 매 단계 누적 로그 확률이 높은 후보 $k$개를 유지한다. 어텐션 없는 모델에서 평가 세트의 일부로 정확도를 비교한다.
+# 탐욕적 디코딩은 매 단계 가장 확률이 높은 글자 하나만 고른다. 빔 서치는 매 단계 누적 로그 확률이 높은 후보 $k$개를 유지한다. 두 방법의 차이는 모델이 확신하지 못할 때 드러나므로, 어텐션 없는 뒤집기 모델(길이 10)에서 비교한다.
 
 # %%
 @torch.no_grad()
-def beam_search(model, src, k=3, T=11):
-    x, _ = to_tensors([(src, "0000-00-00", 0)])
-    x = x.to(device)
+def beam_search(model, x, k, T):
+    """x: (1, S). 누적 로그 확률이 가장 큰 출력 번호 목록과 그 로그 확률"""
     enc_h, enc_last = model.enc(x)
-    st = model.dec.start(enc_h, enc_last, x != 0)
-    beams = [(0.0, [BOS], st)]
+    beams = [(0.0, [BOS], model.dec.start(enc_h, enc_last, x != 0))]
     for _ in range(T):
         cand = []
         for lp, seq, st in beams:
-            if seq[-1] == EOS:
+            if seq[-1] == EOS:                                 # 끝난 후보는 그대로 둔다
                 cand.append((lp, seq, st))
                 continue
             lg, st2, _ = model.dec.step(torch.tensor([seq[-1]], device=device), st)
-            logp = torch.log_softmax(lg[0], 0)
-            top = torch.topk(logp, k)
-            for v, i in zip(top.values.tolist(), top.indices.tolist()):
-                cand.append((lp + v, seq + [i], st2))
+            top = torch.log_softmax(lg[0], 0).topk(k)
+            cand += [(lp + v, seq + [i], st2) for v, i in zip(top.values.tolist(), top.indices.tolist())]
         beams = sorted(cand, key=lambda c: c[0], reverse=True)[:k]
-    return decode(beams[0][1][1:])
+    return beams[0][1][1:], beams[0][0]
 
 
-sub = test_pairs[:500]
-for att in (False, True):
-    m = models[att].eval()
-    acc_g = np.mean([decode(m.greedy(to_tensors([p])[0].to(device))[0][0].tolist()) == p[1] for p in sub])
-    acc_b = np.mean([beam_search(m, s, k=3) == t for s, t, _ in sub])
-    print(f"{'어텐션' if att else '어텐션 없음':6s}  탐욕적 {acc_g:.3f}  빔(k=3) {acc_b:.3f}  (평가 {len(sub)}개)")
+x, y = digits(200, 10, torch.Generator().manual_seed(7))
+for k in (1, 3, 10):
+    out = [beam_search(rev[False], x[i:i + 1].to(device), k, 11) for i in range(len(x))]
+    acc = np.mean([seq == y[i].tolist() for i, (seq, _) in enumerate(out)])
+    print(f"빔 크기 {k:2d}: 정확도 {acc:.3f}  찾은 출력의 평균 로그 확률 {np.mean([lp for _, lp in out]):.3f}")
 
 # %% [markdown]
 # ## 7. 연습
 #
-# 1. 인코더와 디코더의 은닉 크기를 절반으로 줄이면 두 모델의 차이가 어떻게 되는가?
+# 1. 뒤집기 과제에서 어텐션 없는 모델의 은닉 크기를 두 배로 키우면 어느 길이까지 버티는가? 병목의 크기와 정보량의 관계로 설명하라.
 # 2. 어텐션 점수를 덧셈 방식 대신 점곱 $e_{tj} = (W_q s_{t-1})^\top (W_k h_j)$으로 바꿔 학습하라. 43일차의 스케일드 점곱 어텐션으로 이어진다.
-# 3. 평가 때도 교사 강요(정답을 디코더 입력으로)를 쓰면 정확도가 어떻게 되는가? 학습과 추론의 차이(노출 편향)를 설명하라.
+# 3. 인코더에서 `pack_padded_sequence`를 빼고 학습한 뒤, 평가 날짜를 배치로 한꺼번에 변환할 때와 하나씩 변환할 때의 정확도를 비교하라. 왜 달라지는가?

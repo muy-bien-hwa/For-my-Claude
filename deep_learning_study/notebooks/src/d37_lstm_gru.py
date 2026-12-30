@@ -82,7 +82,7 @@ def make_batch(B, T, gen):
 
 
 def init_gate_bias(rnn, b):
-    """망각(LSTM)·갱신(GRU) 게이트의 편향을 b로 둔다. LSTM은 입력 게이트의 편향을 -b로 둔다."""
+    """망각(LSTM)·갱신(GRU) 게이트의 편향을 b로 둔다. LSTM은 입력 게이트의 편향을 -b로 둔다(chrono 초기화)."""
     H = rnn.hidden_size
     with torch.no_grad():
         rnn.bias_ih_l0.zero_()
@@ -162,7 +162,7 @@ plt.show()
 #
 # 게이트가 있어도 기본 초기화에서는 망각 게이트의 편향이 0 근처라 $f \approx \sigma(0) = 0.5$다. 셀 상태에 담긴 정보와 그 기울기는 한 시점마다 절반으로 줄어 30시점이면 $0.5^{29} \approx 2 \times 10^{-9}$이 된다. 첫 기호를 기억하면 좋다는 신호가 첫 시점까지 거의 전해지지 않는다.
 #
-# 망각 게이트의 편향을 $b$로 두면 처음부터 $f = \sigma(b)$이고, 기억이 $1/e$로 줄 때까지 걸리는 시간은 약 $1/(1 - f) = 1 + e^{b}$시점이다. $b = 4$이면 약 56시점이다. 기억해야 할 길이 $T$에 맞춰 $b \approx \ln T$로 두는 것이 chrono 초기화(Tallec & Ollivier, 2018)의 생각이다. LSTM은 입력 게이트가 따로 있어서, 망각 게이트만 열면 방해물이 셀 상태에 계속 쌓인다. 그래서 입력 게이트의 편향은 $-b$로 두어 처음에는 거의 닫아 둔다. GRU는 갱신 게이트 $z$ 하나가 "이전 상태를 남길 비율 $z$"와 "새 후보를 받을 비율 $1 - z$"를 함께 정하므로 편향 하나로 충분하다.
+# 망각 게이트의 편향을 $b$로 두면 처음부터 $f = \sigma(b)$이고, 기억이 $1/e$로 줄 때까지 걸리는 시간은 약 $1/(1 - f) = 1 + e^{b}$시점이다. $b = 4$이면 약 56시점이다. 기억해야 할 길이 $T$에 맞춰 $b \approx \ln T$로 두는 것이 chrono 초기화(Tallec & Ollivier, 2018)의 생각이다. LSTM에서는 입력 게이트의 편향도 $-b$로 두어 처음에는 거의 닫아 둔다. 방해물이 셀 상태에 쌓이는 것을 줄이려는 것이다(이 과제에서 꼭 필요한지는 연습 2에서 확인한다). GRU는 갱신 게이트 $z$ 하나가 "이전 상태를 남길 비율 $z$"와 "새 후보를 받을 비율 $1 - z$"를 함께 정하므로 편향 하나로 충분하다.
 #
 # 길이 100에서 $b = 4$로 초기화한 GRU와 LSTM을 학습한다.
 
@@ -191,7 +191,7 @@ plt.show()
 # %% [markdown]
 # ## 5. LSTM의 게이트 들여다보기
 #
-# 게이트 편향을 초기화해 길이 100을 학습한 LSTM에 평가 시퀀스 1,000개를 넣고 시점마다 셀 상태와 게이트를 기록한다. 마지막 시점의 셀 상태 $c_{100}$의 분산 가운데 첫 기호로 설명되는 비율이 가장 큰 유닛을 "기억 유닛"으로 보고, 그 유닛의 셀 상태와 게이트가 100시점 동안 어떻게 움직이는지 본다.
+# 게이트 편향을 초기화해 길이 100을 학습한 LSTM에 평가 시퀀스 1,000개를 넣고 시점마다 셀 상태와 게이트를 기록한다. 시점마다 유닛의 셀 상태가 첫 기호에 따라 얼마나 갈리는지를 "첫 기호로 설명되는 분산 비율"(첫 기호별 평균의 분산 ÷ 전체 분산, 0~1)로 잰다. 이 비율이 모든 시점에 걸쳐 평균적으로 가장 큰 유닛을 "기억 유닛"으로 보고, 그 유닛의 셀 상태와 게이트가 100시점 동안 어떻게 움직이는지 본다.
 
 # %%
 lstm_model = results[("LSTM+b", 100)][0].cpu()
@@ -212,15 +212,16 @@ with torch.no_grad():
         fs.append(f)
         ins.append(i)
 cs, fs, ins = torch.stack(cs, 1), torch.stack(fs, 1), torch.stack(ins, 1)   # (1000, 100, H)
-cT = cs[:, -1]
-means = torch.stack([cT[y == k].mean(0) for k in range(N_SYM)])             # 첫 기호별 평균 (8, H)
-explained = means.var(0, unbiased=False) / cT.var(0, unbiased=False)        # 첫 기호로 설명되는 분산 비율
-order = explained.argsort(descending=True)
+weight = torch.stack([(y == k).float().mean() for k in range(N_SYM)])           # 첫 기호별 시퀀스 비율
+means = torch.stack([cs[y == k].mean(0) for k in range(N_SYM)])                 # (8, 100, H)
+between = (weight[:, None, None] * (means - cs.mean(0)) ** 2).sum(0)            # 첫 기호별 평균의 분산
+explained = between / cs.var(0, unbiased=False)                                 # (100, H), 0~1
+order = explained.mean(0).argsort(descending=True)
 u = order[0].item()
-print("첫 기호로 설명되는 분산 비율이 큰 유닛:", order[:5].tolist(), explained[order[:5]].numpy().round(2))
-print(f"유닛 {u}: 2시점 이후 망각 게이트 평균 {fs[:, 1:, u].mean():.3f},  입력 게이트 평균 {ins[:, 1:, u].mean():.3f}")
-print(f"         첫 시점의 입력 게이트 평균 {ins[:, 0, u].mean():.3f}")
-print(f"전체 유닛의 망각 게이트 평균 {fs[:, 1:].mean():.3f},  입력 게이트 평균 {ins[:, 1:].mean():.3f}")
+print("설명 비율(시점 평균)이 큰 유닛:", order[:5].tolist(), explained.mean(0)[order[:5]].numpy().round(2))
+print(f"유닛 {u}의 설명 비율: 1시점 {explained[0, u]:.2f}, 50시점 {explained[49, u]:.2f}, 100시점 {explained[99, u]:.2f}")
+print(f"유닛 {u}의 게이트 평균: 망각 {fs[:, 1:, u].mean():.3f}, 입력 {ins[:, 1:, u].mean():.3f} (2시점 이후)")
+print(f"전체 유닛의 게이트 평균: 망각 {fs[:, 1:].mean():.3f}, 입력 {ins[:, 1:].mean():.3f}")
 
 fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.4))
 for k in range(N_SYM):
@@ -242,6 +243,8 @@ plt.show()
 
 # %% [markdown]
 # ## 6. 연습
+#
+# 한 설정의 결과는 난수 시드에 따라 달라진다. `run(..., seed=1)`처럼 시드를 바꿔 여러 번 확인한다.
 #
 # 1. 게이트 편향을 0, 2, 4, 6으로 바꿔 길이 100에서 GRU의 학습이 어떻게 달라지는지 비교하라. $1 + e^{b}$와 과제 길이의 관계로 설명하라.
 # 2. LSTM에서 입력 게이트의 편향은 0으로 두고 망각 게이트의 편향만 4로 두면 어떻게 되는가? `init_gate_bias`를 고쳐 확인하라.
