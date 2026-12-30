@@ -1,0 +1,299 @@
+<ul class="goals">
+  <li>강화학습 문제를 상태, 행동, 보상, 할인율로 정의할 수 있다.</li>
+  <li>가치 함수와 벨만 방정식을 쓰고, 작은 문제를 가치 반복으로 풀 수 있다.</li>
+  <li>Q-러닝의 갱신식을 유도하고, 탐험과 활용의 균형을 조절할 수 있다.</li>
+  <li>정책 경사의 원리와 기준선의 역할을 설명할 수 있다.</li>
+  <li>언어 모델의 RLHF를 강화학습의 용어로 설명할 수 있다.</li>
+</ul>
+
+<h2 data-min="20" data-kind="concept">정답 없이 배우기</h2>
+<p>지도 학습은 입력마다 정답이 있다. 강화학습에는 정답이 없고, 행동한 뒤에 받는 <dfn data-t="reward">보상</dfn>만 있다. 바둑에서 37번째 수가 옳았는지는 아무도 알려 주지 않는다. 한참 뒤에 이겼는지 졌는지만 알 수 있다. 어떤 행동이 나중의 보상에 얼마나 기여했는지를 스스로 알아내야 한다.</p>
+<div class="flow"><div>상태 s<br>지금의 상황</div><div class="hl">에이전트<br>정책 π(a | s)</div><div>행동 a</div><div>환경<br>P(s′ | s, a)</div><div>보상 r<br>다음 상태 s′</div></div>
+<p>이 순환을 <dfn data-t="mdp">마르코프 결정 과정</dfn>(MDP)이라는 틀로 쓴다. 다음 상태와 보상이 지금의 상태와 행동에만 달려 있고 그 전의 일과는 무관하다고 본다.</p>
+<table>
+  <thead><tr><th>요소</th><th>기호</th><th>미로 찾기</th><th>언어 모델의 RLHF</th></tr></thead>
+  <tbody>
+    <tr><td>상태</td><td>$s$</td><td>지금 있는 칸</td><td>질문과 지금까지 쓴 답</td></tr>
+    <tr><td>행동</td><td>$a$</td><td>상하좌우</td><td>다음 토큰 하나</td></tr>
+    <tr><td>보상</td><td>$r$</td><td>목표 +1, 함정 −1</td><td>답이 끝나면 보상 모델의 점수</td></tr>
+    <tr><td><dfn data-t="policy">정책</dfn></td><td>$\pi(a \mid s)$</td><td>칸마다 어디로 갈지</td><td>언어 모델 자체</td></tr>
+  </tbody>
+</table>
+<p>목표는 지금 받는 보상이 아니라 앞으로 받을 보상의 합(반환값)을 크게 하는 것이다. 먼 미래의 보상은 <dfn data-t="discount">할인율</dfn> $\gamma$ ($0 \le \gamma \le 1$)를 거듭 곱해 줄인다.</p>
+<p>$$G_t = r_{t+1} + \gamma r_{t+2} + \gamma^2 r_{t+3} + \cdots$$</p>
+<div class="box ex" data-title="할인된 반환값"><p>목표까지 10걸음이고 마지막에만 보상 1을 받는다면 처음의 반환값은 $\gamma^9$다. $\gamma = 0.9$면 0.387, $\gamma = 0.99$면 0.914, $\gamma = 0.5$면 0.002다. 할인율이 작으면 먼 목표는 없는 것과 같다. 한편 돌아가는 길일수록 값이 작아지므로, 걸음마다 벌점을 주지 않아도 짧은 길을 고르게 된다.</p></div>
+
+<h2 data-min="30" data-kind="concept">가치 함수와 벨만 방정식</h2>
+<p>정책 $\pi$를 따를 때 상태 $s$에서 기대되는 반환값이 <dfn data-t="value-function">가치 함수</dfn> $V^\pi(s)$이고, 상태 $s$에서 행동 $a$를 먼저 한 뒤 $\pi$를 따를 때의 기댓값이 <dfn data-t="q-function">Q 함수</dfn> $Q^\pi(s, a)$다. 가장 좋은 정책의 Q 함수 $Q^*$를 알면 문제는 끝난다. 상태마다 $Q^*(s, a)$가 가장 큰 행동을 고르면 된다.</p>
+<p>반환값의 정의 $G_t = r_{t+1} + \gamma G_{t+1}$에서, 지금의 가치는 "바로 받을 보상 + 할인한 다음 상태의 가치"다. 이것이 <dfn data-t="bellman">벨만 방정식</dfn>이다.</p>
+<p>$$Q^*(s, a) = \mathbb{E}\big[\,r + \gamma \max_{a'} Q^*(s', a')\,\big]$$</p>
+<p>환경의 규칙 $P(s' \mid s, a)$를 모두 안다면, 아무 값에서 시작해 이 식을 반복해서 적용하기만 해도 $Q^*$로 수렴한다(가치 반복). 아래 미로에는 보상이 둘 있다. 가까운 곳의 작은 보상 g(0.3)와 먼 곳의 큰 보상 G(1.0)다. 바닥이 미끄러워 10%의 확률로 원하는 방향의 옆으로 간다.</p>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+MAZE = ["S...#...",
+        ".##...#.",
+        ".#g##.#.",
+        "......#.",
+        ".##X#...",
+        "...X..#G"]                       # S 출발, G와 g 보상, X 함정, # 벽
+H, W = len(MAZE), len(MAZE[0])
+START, SLIP = 0, 0.1
+END = {"G": 1.0, "g": 0.3, "X": -1.0}     # 들어가면 끝나는 칸과 보상
+cell = lambda s: MAZE[s // W][s % W]
+MOVES, ARROW = [(-1, 0), (0, 1), (1, 0), (0, -1)], "↑→↓←"
+
+def move(s, a):
+    r, c = s // W + MOVES[a][0], s % W + MOVES[a][1]
+    return r * W + c if 0 &lt;= r &lt; H and 0 &lt;= c &lt; W and MAZE[r][c] != "#" else s
+
+NEXT = [[move(s, a) for a in range(4)] for s in range(H * W)]
+slips = lambda a: ((a, 1 - SLIP), ((a + 1) % 4, SLIP / 2), ((a + 3) % 4, SLIP / 2))
+
+def value_iteration(gamma, sweeps):
+    Q = np.zeros((H * W, 4))
+    for _ in range(sweeps):
+        V = Q.max(1)
+        for s in range(H * W):
+            if cell(s) == "#" or cell(s) in END:
+                continue
+            for a in range(4):
+                # 90%는 원하는 방향, 5%씩 양옆으로 미끄러진다
+                Q[s, a] = sum(p * END.get(cell(NEXT[s][b]), gamma * V[NEXT[s][b]])
+                              for b, p in slips(a))
+    return Q
+
+def show(Q, title=""):
+    V = Q.max(1).reshape(H, W).copy()
+    V[[[c == "#" for c in row] for row in MAZE]] = np.nan
+    plt.figure(figsize=(6, 4.2))
+    plt.imshow(V, cmap="RdBu", vmin=-1, vmax=1)
+    for s in range(H * W):
+        if cell(s) != "#":
+            t = f"{ARROW[Q[s].argmax()]}\n{Q[s].max():.2f}"
+            plt.text(s % W, s // W, cell(s) if cell(s) in END else t,
+                     ha="center", va="center", fontsize=8)
+    plt.title(title); plt.xticks([]); plt.yticks([]); plt.show()
+
+for k in (1, 5, 10, 14, 50):
+    v = value_iteration(0.95, k)[START].max()
+    print(f"{k:3d}번 반복: 출발 칸의 가치 {v:.4f}")
+Q_star = value_iteration(0.95, 100)
+show(Q_star, "Q*, gamma = 0.95")
+show(value_iteration(0.8, 100), "Q*, gamma = 0.8")
+</code></pre>
+<p>한 번 반복할 때마다 보상의 가치가 한 칸씩 번져 나간다. $\gamma = 0.95$면 화살표를 따라 멀리 있는 큰 보상 G로 가고, $\gamma = 0.8$이면 가까운 작은 보상 g로 간다. 같은 미로인데 할인율만으로 최적의 행동이 바뀐다. 미끄러짐을 빼고 어림하면 G까지 12걸음, g까지 6걸음이다. $\gamma = 0.95$면 $0.95^{11} = 0.57$이 $0.3 \times 0.95^5 = 0.23$보다 크지만, $\gamma = 0.8$이면 $0.8^{11} = 0.086$이 $0.3 \times 0.8^5 = 0.098$보다 작다.</p>
+
+<h2 data-min="25" data-kind="concept">Q-러닝</h2>
+<p>대개는 환경의 규칙을 모른다. 직접 움직여 보고 얻은 경험 $(s, a, r, s')$ 하나로 $Q$를 고쳐야 한다. <dfn data-t="q-learning">Q-러닝</dfn>은 벨만 방정식의 오른쪽을 목표값으로 삼아, 지금 값을 그쪽으로 조금 옮긴다.</p>
+<p>$$Q(s, a) \leftarrow Q(s, a) + \alpha\,\big[\underbrace{r + \gamma \max_{a'} Q(s', a')}_{\text{목표값}} - Q(s, a)\big]$$</p>
+<p>괄호 안의 차이를 시간차 오차라 한다. 목표값에도 아직 부정확한 $Q$가 들어 있지만, 진짜 보상 $r$이 조금씩 섞여 들어가며 정확해진다. 에피소드가 끝나는 상태에서는 다음 가치를 더하지 않는다.</p>
+<div class="box ex" data-title="갱신 한 번"><p>$Q(s, a) = 0.5$, $r = 0$, $\max_{a'} Q(s', a') = 0.8$, $\gamma = 0.9$, $\alpha = 0.1$이다. 목표값은 $0.72$, 오차는 $0.22$, 새 값은 $0.5 + 0.022 = 0.522$다.</p></div>
+<h3>탐험과 활용</h3>
+<p>지금까지 가장 좋았던 행동만 고르면(활용) 더 좋은 길을 영영 찾지 못한다. 가끔은 다른 행동을 해 봐야 한다(탐험). 이 균형을 <dfn data-t="exploration">탐험과 활용</dfn>의 문제라 한다. 가장 간단한 방법이 <dfn data-t="epsilon-greedy">ε-탐욕</dfn>이다. 확률 $\varepsilon$으로 아무 행동이나 하고, 나머지는 $Q$가 가장 큰 행동을 한다.</p>
+<div class="viz-mount" data-viz="gridworld"></div>
+<div class="box note" data-title="표가 너무 크면 신경망으로"><p>칸이 48개뿐이면 표로 충분하지만, 게임 화면의 가능한 상태는 셀 수 없이 많다. $Q(s, a)$를 신경망으로 나타내고 목표값과의 제곱 오차를 줄이는 것이 DQN(Mnih et al., 2015)이다. 연속된 경험은 서로 비슷해 학습이 불안정하므로, 경험을 저장해 두었다가 무작위로 꺼내 쓰고, 목표값을 계산하는 신경망은 가끔만 갱신한다.</p></div>
+
+<h2 data-min="30" data-kind="concept">정책 경사</h2>
+<p>가치를 거치지 않고 정책을 직접 학습할 수도 있다. 정책을 신경망 $\pi_\theta(a \mid s)$로 두고 기대 보상 $J(\theta) = \mathbb{E}_{a \sim \pi_\theta}[R(a)]$를 키우는 방향으로 $\theta$를 움직인다. 보상은 $\theta$로 미분할 수 없지만(환경 속에서 정해진다), 행동의 확률은 미분할 수 있다. $\nabla \pi = \pi \nabla \ln \pi$를 이용하면</p>
+<p>$$\nabla_\theta J = \sum_a R(a)\, \nabla_\theta \pi_\theta(a) = \mathbb{E}_{a \sim \pi_\theta}\big[R(a)\, \nabla_\theta \ln \pi_\theta(a)\big]$$</p>
+<p>이 방법이 <dfn data-t="policy-gradient">정책 경사</dfn>(REINFORCE, Williams, 1992)다. 뜻은 단순하다. <b>행동을 뽑아 보고, 보상이 컸으면 그 행동의 확률을 올리고 작았으면 내린다.</b> 분류의 교차 엔트로피 학습에 보상을 가중치로 곱한 것과 같다.</p>
+<p>문제는 흔들림이다. 보상이 모두 양수라면 나쁜 행동의 확률도 뽑힐 때마다 오른다. 평균적인 보상(기준선) $b$를 빼면, 평균보다 나은 행동은 올리고 못한 행동은 내린다. $\mathbb{E}[b\, \nabla \ln \pi] = 0$이라 기울기의 평균은 바뀌지 않고 흔들림만 준다.</p>
+<pre class="run"><code>def bandit(baseline, seed, steps=300, lr=0.2):
+    """보상의 평균이 다른 손잡이 5개. 정책은 소프트맥스"""
+    rng = np.random.default_rng(seed)
+    mean = np.array([5.0, 5.5, 6.0, 5.2, 4.5])               # 모두 양수, 최고는 2번
+    theta, b, hist = np.zeros(5), 0.0, []
+    for t in range(steps):
+        p = np.exp(theta - theta.max()); p /= p.sum()
+        a = rng.choice(5, p=p)
+        R = mean[a] + 0.5 * rng.standard_normal()
+        grad = -p; grad[a] += 1                              # ∇ ln π(a) = 원-핫 − p
+        theta += lr * (R - (b if baseline else 0.0)) * grad
+        b += (R - b) / (t + 1)                              # 지금까지 보상의 평균
+        hist.append(p[2])
+    return hist
+
+for name, base in (("no baseline", False), ("baseline", True)):
+    runs = np.array([bandit(base, s) for s in range(200)])
+    plt.plot(runs.mean(0), label=name)
+    end = runs[:, -1]
+    print(f"{name:12s} 마지막에 최고의 손잡이를 고를 확률: 평균 {end.mean():.3f},"
+          f"  0.5를 넘은 시드 {(end &gt; 0.5).mean():.0%}")
+plt.xlabel("step"); plt.ylabel("P(best arm)"); plt.legend(); plt.show()
+</code></pre>
+<p>기준선이 없으면 처음에 우연히 뽑힌 손잡이의 확률이 크게 올라 거기에 갇힌다. 200개 시드 중 39%만 최고의 손잡이를 찾았다. 기준선을 빼면 모든 시드에서 찾는다.</p>
+
+<h2 data-min="15" data-kind="concept">언어 모델과의 연결</h2>
+<p>47일차의 RLHF를 이제 정확히 읽을 수 있다. 언어 모델이 정책이고, 토큰 하나를 쓰는 것이 행동이며, 답이 끝나면 보상 모델이 점수를 준다. 정책 경사로 점수가 높은 답의 토큰 확률을 올린다. 실제로는 한 번에 너무 멀리 움직이지 않도록 변화량을 제한하는 PPO를 쓴다.</p>
+<table>
+  <thead><tr><th>방법</th><th>보상의 출처</th><th>쓰임</th></tr></thead>
+  <tbody>
+    <tr><td>RLHF (PPO)</td><td>사람의 비교로 학습한 보상 모델</td><td>유용하고 해롭지 않은 대화</td></tr>
+    <tr><td>DPO</td><td>비교 데이터에서 바로 계산</td><td>같은 목적을 강화학습 없이</td></tr>
+    <tr><td>검증 가능한 보상</td><td>수학 문제의 정답 일치, 코드의 테스트 통과</td><td>긴 추론을 하는 모델의 학습</td></tr>
+  </tbody>
+</table>
+<div class="box warn" data-title="보상을 잘못 정하면"><p>에이전트는 의도가 아니라 보상을 최대화한다. 보트 경주 게임에서 점수 아이템에 보상을 주었더니, 결승선으로 가지 않고 아이템이 다시 생기는 곳을 맴돈 사례가 유명하다. 언어 모델에서는 듣기 좋은 말만 하거나 쓸데없이 길게 쓰는 형태로 나타난다. 보상 지표가 오를 때 실제로 원하는 것이 좋아지는지 따로 확인해야 한다.</p></div>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: Q-러닝으로 미로 탈출</h2>
+<section class="project" data-title="규칙을 모르는 미끄러운 미로를 Q-러닝으로 풀고, 가치 반복으로 구한 최적해와 비교하기" data-min="45">
+<p class="lead">앞에서 가치 반복에 쓴 미로를 이번에는 규칙을 모른 채 푼다. 에이전트가 알 수 있는 것은 <code>step</code>이 돌려주는 다음 칸과 보상뿐이다. 가까운 작은 보상에 만족하지 않고 먼 큰 보상을 찾아내려면 탐험을 어떻게 해야 하는지 실험한다.</p>
+<ol class="steps">
+  <li><b>환경과 갱신식.</b> <code>choose</code>와 <code>update</code>를 완성하라. $Q$를 아주 작은 무작위 수로 시작하면 값이 똑같은 행동이 없어 <code>argmax</code>를 그대로 쓸 수 있다.
+<pre class="run"><code>def step(s, a, rng):
+    """미끄러지는 미로에서 한 걸음. (다음 칸, 보상, 끝났는가)"""
+    u = rng.random()
+    b = a if u &lt; 1 - SLIP else (a + 1) % 4 if u &lt; 1 - SLIP / 2 else (a + 3) % 4
+    n = NEXT[s][b]
+    return n, END.get(cell(n), 0.0), cell(n) in END
+
+def choose(Q, s, eps, rng):
+    # TODO: 확률 eps로 아무 행동(0~3)이나, 아니면 Q[s]가 가장 큰 행동을 돌려준다
+    return 0
+
+def update(Q, s, a, r, n, done, alpha, gamma):
+    # TODO: Q-러닝의 갱신식. done이면 다음 상태의 가치를 더하지 않는다
+    pass
+
+# 확인
+rng = np.random.default_rng(0)
+Qt = np.zeros((H * W, 4)); Qt[0] = [0.1, 0.5, 0.2, 0.0]; Qt[1, 2] = 0.8
+picks = [choose(Qt, 0, 0.2, rng) for _ in range(5000)]
+print("행동의 비율 (기대: 0.05, 0.85, 0.05, 0.05):",
+      (np.bincount(picks, minlength=4) / 5000).round(3))
+update(Qt, 0, 1, 0.0, 1, False, 0.1, 0.9)
+print("갱신한 값 (기대: 0.522):", round(Qt[0, 1], 4))
+</code></pre></li>
+  <li><b>학습.</b> 에피소드 1,500번을 돌린다. $\varepsilon$은 1에서 시작해 0.05까지 줄인다. 미끄러짐 때문에 같은 행동의 결과가 매번 다르므로, 학습률 $\alpha$도 그 행동을 해 본 횟수에 따라 줄여야 값이 평균으로 수렴한다.
+<pre class="run"><code>decay = lambda u: max(0.05, 1 - 1.25 * u)      # u: 학습의 진행 정도 (0~1)
+
+def train(episodes=1500, eps=decay, gamma=0.95, seed=0):
+    rng = np.random.default_rng(seed)
+    Q, count = 1e-6 * rng.random((H * W, 4)), np.zeros((H * W, 4))
+    rewards = []
+    for ep in range(episodes):
+        s, e = START, eps(ep / episodes)
+        for _ in range(100):
+            a = choose(Q, s, e, rng)
+            n, r, done = step(s, a, rng)
+            count[s, a] += 1
+            update(Q, s, a, r, n, done, count[s, a] ** -0.6, gamma)
+            s = n
+            if done:
+                break
+        rewards.append(r)
+    return Q, np.array(rewards)
+
+Q, rewards = train()
+smooth = np.convolve(rewards, np.ones(100) / 100, "valid")
+plt.plot(np.arange(len(smooth)) + 100, smooth)
+plt.axhline(0.3, color="gray", ls="--", lw=1)
+plt.xlabel("episode"); plt.ylabel("reward (mean of last 100)"); plt.show()
+show(Q, "Q-learning")
+</code></pre></li>
+  <li><b>평가.</b> 탐험을 끄고($\varepsilon = 0$) 여러 번 실행해 최적 정책과 비교하라.
+<pre class="run"><code>def evaluate(Q, n=500, seed=1):
+    """(큰 보상 G에 닿은 비율, 작은 보상 g에 닿은 비율)"""
+    # TODO: 가장 큰 행동만 골라 n번 실행한다. 한 에피소드는 최대 100걸음
+    return 0.0, 0.0
+
+for name, q in (("최적 (가치 반복)", Q_star), ("Q-러닝", Q)):
+    big, small = evaluate(q)
+    v = q[START].max()
+    print(f"{name:12s} G {big:.3f}  g {small:.3f}  출발 칸의 가치 {v:.3f}")
+</code></pre></li>
+  <li><b>탐험의 방법 비교.</b> 시드 10개로 학습해, 배운 정책이 G에 닿는 비율과 학습하는 동안 받은 보상을 함께 비교하라.
+<pre class="run"><code>def experiment(eps, gamma=0.95, seeds=10):
+    # TODO: 시드마다 train을 돌려 (G에 닿은 비율, 마지막 300 에피소드의 보상 평균)의
+    #       시드 평균을 돌려준다. evaluate는 n=200으로 한다
+    return 0.0, 0.0
+
+print("탐험 방법          배운 정책이 G에 닿는 비율   학습 끝 무렵의 보상")
+for name, f in (("ε = 0.05로 고정", lambda u: 0.05),
+                ("ε = 0.2로 고정", lambda u: 0.2),
+                ("ε = 1로 고정", lambda u: 1.0), ("ε를 1 → 0.05로", decay)):
+    big, rew = experiment(f)
+    print(f"{name:14s} {big:14.3f} {rew:20.3f}")
+for gamma in (0.8, 0.95):
+    print(f"할인율 {gamma}: G에 닿는 비율 {experiment(decay, gamma)[0]:.3f}")
+</code></pre></li>
+</ol>
+<details class="sol"><summary>참고 답안</summary>
+<pre><code class="language-python"># 1. 행동 선택과 갱신
+def choose(Q, s, eps, rng):
+    if rng.random() &lt; eps:
+        return int(4 * rng.random())
+    return int(Q[s].argmax())
+
+def update(Q, s, a, r, n, done, alpha, gamma):
+    target = r + (0.0 if done else gamma * Q[n].max())
+    Q[s, a] += alpha * (target - Q[s, a])
+
+# 3. 평가
+def evaluate(Q, n=500, seed=1):
+    rng, last = np.random.default_rng(seed), []
+    for _ in range(n):
+        s = START
+        for _ in range(100):
+            s, r, done = step(s, choose(Q, s, 0.0, rng), rng)
+            if done:
+                break
+        last.append(cell(s))
+    return last.count("G") / n, last.count("g") / n
+
+# 4. 실험
+def experiment(eps, gamma=0.95, seeds=10):
+    out = []
+    for seed in range(seeds):
+        Q, rewards = train(eps=eps, gamma=gamma, seed=seed)
+        out.append((evaluate(Q, n=200)[0], rewards[-300:].mean()))
+    return np.mean(out, axis=0)</code></pre>
+<p>실행 결과는 다음과 같다. 시드 0으로 1,500번 학습한 정책은 90.0%의 실행에서 G에 닿았다(최적은 100%). 나머지는 대부분 미끄러져 g로 들어갔다. G로 가는 길이 둘(위로 돌아가는 길과 g 옆을 지나는 길)인데 가치의 차이가 0.52와 0.50 정도로 작아, 1,500번의 경험으로는 구별하지 못하고 g 옆을 지나는 길을 고른 것이다.</p>
+<table>
+  <thead><tr><th>탐험 방법</th><th>배운 정책이 G에 닿는 비율</th><th>학습 끝 무렵의 보상</th></tr></thead>
+  <tbody>
+    <tr><td>ε = 0.05로 고정</td><td>0.296</td><td>0.458</td></tr>
+    <tr><td>ε = 0.2로 고정</td><td>0.600</td><td>0.702</td></tr>
+    <tr><td>ε = 1로 고정</td><td><b>0.996</b></td><td>−0.187</td></tr>
+    <tr><td>ε를 1 → 0.05로</td><td>0.925</td><td><b>0.833</b></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>탐험이 적으면 가까운 보상에 갇힌다.</b> ε = 0.05에서는 시드 대부분이 g를 먼저 찾고 거기에 머물렀다.</li>
+  <li><b>완전히 무작위로 움직여도 최적에 가까운 정책을 배운다.</b> Q-러닝의 목표값은 실제로 한 다음 행동이 아니라 $\max$를 쓰기 때문이다. 행동하는 정책과 배우는 정책이 달라도 되는 이런 방법을 오프폴리시(off-policy)라 한다. 대신 학습하는 동안에는 함정에 자주 빠져 보상이 음수다. 실제 로봇이라면 그 비용을 감당할 수 없다.</li>
+  <li><b>처음에 많이 탐험하고 점점 줄이면</b> 둘을 절충할 수 있다.</li>
+  <li><b>할인율</b>을 0.8로 하면 G에 닿는 비율이 0.031로 떨어진다. 학습에 실패한 것이 아니라, 그 할인율에서는 가까운 g로 가는 것이 최적이기 때문이다.</li>
+</ul>
+</details>
+</section>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>강화학습은 상태, 행동, 보상, 할인율로 정의되고 할인된 보상의 합을 최대화한다.</li>
+  <li>벨만 방정식은 지금의 가치를 다음 상태의 가치로 나타낸다. 규칙을 알면 가치 반복, 모르면 Q-러닝으로 푼다.</li>
+  <li>탐험이 없으면 처음 찾은 길에 갇히고, 지나치면 배운 것을 쓰지 못한다.</li>
+  <li>정책 경사는 보상이 큰 행동의 확률을 올린다. 기준선을 빼면 흔들림이 준다. RLHF는 언어 모델을 정책으로 보는 강화학습이다.</li>
+</ul></div>
+
+<h2 data-min="5" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"강화학습이 지도 학습과 다른 점은?","o":["신경망을 쓰지 않는다","행동마다의 정답 대신 나중에 오는 보상으로 배운다","데이터가 필요 없다","항상 더 정확하다"],"a":1,"e":"어떤 행동이 보상에 기여했는지도 스스로 알아내야 한다."},
+ {"q":"보상이 0, 0, 1이고 γ = 0.5이면 처음의 반환값은?","o":["1","0.5","0.25","0.125"],"a":2,"e":"0 + 0.5·0 + 0.25·1."},
+ {"q":"Q*(s, a)를 알 때 최적의 행동을 고르는 방법은?","o":["무작위로 고른다","Q*(s, a)가 가장 큰 a를 고른다","보상이 가장 큰 상태로 바로 간다","V가 가장 작은 상태로 간다"],"a":1,"e":"환경의 규칙을 몰라도 된다."},
+ {"q":"Q = 1.0, 목표값 = 2.0, α = 0.1이면 갱신한 값은?","o":["1.0","1.1","1.9","2.0"],"a":1,"e":"1 + 0.1·(2 − 1)."},
+ {"q":"ε-탐욕에서 ε = 0으로 학습하면 생기는 문제는?","o":["계산이 느려진다","처음 찾은 길에 머물러 더 좋은 길을 못 찾을 수 있다","Q가 발산한다","할인율이 0이 된다"],"a":1,"e":"탐험이 없다."},
+ {"q":"정책 경사가 하는 일은?","o":["보상을 미분한다","보상이 큰 행동의 로그 확률을 키운다","가치 표를 채운다","환경의 규칙을 배운다"],"a":1,"e":"R · ∇ ln π(a)."},
+ {"q":"정책 경사에서 기준선을 빼는 효과는?","o":["기울기의 평균이 0이 된다","기울기의 평균은 그대로이고 흔들림이 준다","학습률이 커진다","탐험이 없어진다"],"a":1,"e":"E[b ∇ln π] = 0이기 때문이다."},
+ {"q":"RLHF에서 정책에 해당하는 것은?","o":["보상 모델","언어 모델","사람 평가자","토크나이저"],"a":1,"e":"다음 토큰의 분포가 곧 정책이다."}
+]</script>
+
+<h2 data-min="5" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>한 줄로 놓인 칸 A → B → C → 목표가 있고 한 걸음에 한 칸씩 간다. 목표에 들어갈 때만 보상 1을 받고 $\gamma = 0.9$다. 각 칸의 가치를 구하라.
+    <details class="sol"><summary>풀이</summary><p>C = 1, B = 0.9, A = 0.81. 벨만 방정식 $V(s) = r + 0.9 V(s')$를 목표에서부터 거꾸로 적용한다.</p></details></li>
+  <li>$\gamma = 1$이고 걸음마다 벌점이 없으면 어떤 문제가 생기는가?
+    <details class="sol"><summary>풀이</summary><p>언젠가 목표에 닿기만 하면 어떤 길이든 가치가 1로 같다. 짧은 길을 고를 이유가 없어져 제자리를 맴도는 행동도 최적이 된다. 걸음마다 작은 벌점을 주거나 $\gamma &lt; 1$로 한다.</p></details></li>
+  <li>$\sum_a \pi_\theta(a) \nabla_\theta \ln \pi_\theta(a) = 0$임을 보이고, 기준선을 빼도 기울기의 평균이 바뀌지 않는 이유를 설명하라.
+    <details class="sol"><summary>풀이</summary><p>$\sum_a \pi \nabla \ln \pi = \sum_a \nabla \pi = \nabla \sum_a \pi = \nabla 1 = 0$이다. 따라서 $\mathbb{E}[b\,\nabla \ln \pi] = b \cdot 0 = 0$이다. $b$가 행동 $a$에 의존하지 않아야 성립한다.</p></details></li>
+</ol>

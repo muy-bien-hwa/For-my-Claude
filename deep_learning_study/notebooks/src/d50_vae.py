@@ -112,7 +112,12 @@ plt.colorbar(s, ax=axs)
 plt.show()
 
 # %% [markdown]
-# **빈 곳에서 뽑으면?** 표준정규분포에서 $z$를 뽑아 디코더에 넣는다. 뽑은 점이 학습 때 본 코드 근처에 있어야 디코더가 숫자를 그릴 수 있다. 표본마다 가장 가까운 테스트 코드까지의 거리를 각 모델의 코드가 퍼진 정도로 나눠 비교하고, 생성된 이미지를 숫자 분류기에 넣어 확신도를 잰다.
+# **표준정규분포에서 뽑으면?** $z \sim \mathcal{N}(0, I)$를 2,000개 뽑아 디코더에 넣고, 생성된 이미지를 숫자 분류기에 넣어 두 가지를 잰다.
+#
+# - **확신도**: 분류기의 최대 확률이 0.9를 넘는 비율. 알아볼 수 있는 숫자인지를 본다.
+# - **치우침**: 예측된 숫자의 분포가 고른 분포(10%씩)와 얼마나 다른가. $\frac{1}{2}\sum_k |p_k - 0.1|$이며 0이면 고르고 0.9이면 한 숫자뿐이다.
+#
+# 오토인코더는 코드가 표준정규분포를 따르도록 배운 적이 없다. 그래서 코드의 평균과 공분산을 맞춘 정규분포에서 뽑은 경우도 함께 비교한다.
 
 # %%
 torch.manual_seed(0)
@@ -129,25 +134,31 @@ with torch.no_grad():
 
 
 @torch.no_grad()
-def sample_quality(model, n=2000, scale=1.0, seed=0):
-    g = torch.Generator().manual_seed(seed)
-    z = scale * torch.randn(n, model.dz, generator=g).to(device)
-    x = torch.sigmoid(model.dec(z))
+def sample_quality(model, n=2000, seed=0, fit=None):
+    """fit에 코드를 주면 그 평균과 공분산을 맞춘 정규분포에서 뽑는다"""
+    z = torch.randn(n, model.dz, generator=torch.Generator().manual_seed(seed))
+    if fit is not None:
+        c = torch.as_tensor(fit)
+        z = c.mean(0) + z @ torch.linalg.cholesky(torch.cov(c.T)).T
+    x = torch.sigmoid(model.dec(z.to(device)))
     p = clf(x).softmax(1)
     return x, (p.max(1).values > 0.9).float().mean().item(), p.argmax(1).bincount(minlength=10).tolist()
+
+
+skew = lambda cnt: 0.5 * sum(abs(c / sum(cnt) - 0.1) for c in cnt)
 
 
 with torch.no_grad():
     p = clf(x_test).softmax(1).max(1).values
 print(f"실제 테스트 숫자: 확신도 0.9 이상 {(p > 0.9).float().mean().item():.3f}")
-fig, axs = plt.subplots(2, 12, figsize=(12, 2.3))
-for r, name in enumerate(("AE", "VAE")):
-    x, conf, cnt = sample_quality(models[name])
-    print(f"{name}: N(0, I)에서 뽑은 표본 중 확신도 0.9 이상 {conf:.3f},  예측 숫자별 개수 {cnt}")
+fig, axs = plt.subplots(3, 12, figsize=(12, 3.4))
+for r, (name, fit) in enumerate((("AE", None), ("AE", codes["AE"]), ("VAE", None))):
+    x, conf, cnt = sample_quality(models[name], fit=fit)
+    print(f"{name:3s} {'N(0, I)      ' if fit is None else '코드에 맞춘 정규분포'}  확신도 0.9 이상 {conf:.3f}  치우침 {skew(cnt):.2f}  숫자별 개수 {cnt}")
     for k in range(12):
         axs[r, k].imshow(x[k].view(28, 28).cpu(), cmap="gray")
         axs[r, k].axis("off")
-    axs[r, 0].set_title(name, fontsize=9)
+    axs[r, 0].set_title(name + (" (fitted Gaussian)" if fit is not None else ""), fontsize=8, loc="left")
 plt.show()
 
 # %% [markdown]
@@ -240,6 +251,6 @@ for beta in (0.1, 1.0, 5.0):
 # %% [markdown]
 # ## 6. 연습
 #
-# 1. 오토인코더의 잠재 코드에 평균과 공분산을 맞춘 정규분포에서 표본을 뽑으면 확신도가 얼마나 오르는가? 그래도 VAE보다 낮다면 이유는?
+# 1. 잠재 차원이 20인 오토인코더를 학습해, 코드에 맞춘 정규분포에서 뽑은 표본의 확신도와 치우침을 20차원 VAE와 비교하라. 2차원일 때와 결론이 같은가?
 # 2. 디코더의 입력에 숫자 레이블(원-핫)을 더해 조건부 VAE를 만들고, 원하는 숫자를 생성하라.
 # 3. 완전연결층을 합성곱으로 바꾸면 복원 손실이 얼마나 줄어드는가?

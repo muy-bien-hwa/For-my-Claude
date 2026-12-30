@@ -1,0 +1,133 @@
+<ul class="goals">
+  <li>판별 모델과 생성 모델의 차이를 확률로 설명할 수 있다.</li>
+  <li>오토인코더의 구조를 설명하고, 왜 그 자체로는 새 이미지를 만들기 어려운지 말할 수 있다.</li>
+  <li>VAE의 손실(복원 오차 + KL)이 어디서 나오는지 유도의 흐름을 따라갈 수 있다.</li>
+  <li>재매개변수화 트릭이 필요한 이유를 설명하고 구현할 수 있다.</li>
+  <li>잠재 공간을 지도로 그리고, 보간과 표본으로 모델을 평가할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">판별 모델과 생성 모델</h2>
+<p>지금까지의 분류기는 이미지 $x$를 보고 레이블의 확률 $p(y \mid x)$를 냈다. 이런 모델을 <dfn data-t="discriminative-model">판별 모델</dfn>이라 한다. <dfn data-t="generative-model">생성 모델</dfn>은 데이터 자체의 분포 $p(x)$를 배운다. 분포를 배우면 거기서 새 표본을 뽑을 수 있고, 어떤 데이터가 흔하고 드문지도 말할 수 있다.</p>
+<p>40일차의 언어 모델이 이미 생성 모델이었다. 토큰을 차례로 만드는 자기회귀 방식은 이미지에도 쓸 수 있지만, 픽셀 수만 개를 하나씩 만들어야 한다. 이번 주에는 이미지를 한꺼번에 만드는 세 가지 방법을 배운다.</p>
+<table>
+  <thead><tr><th></th><th>VAE (50일차)</th><th>GAN (51일차)</th><th>확산 모델 (52일차)</th></tr></thead>
+  <tbody>
+    <tr><td>핵심</td><td>압축했다가 복원한다</td><td>위조범과 감정사의 경쟁</td><td>잡음을 조금씩 걷어 낸다</td></tr>
+    <tr><td>학습</td><td>안정적</td><td>불안정하기 쉽다</td><td>안정적</td></tr>
+    <tr><td>품질</td><td>흐릿하다</td><td>선명하다</td><td>선명하고 다양하다</td></tr>
+    <tr><td>생성 속도</td><td>한 번의 순전파</td><td>한 번의 순전파</td><td>수십 번의 순전파</td></tr>
+  </tbody>
+</table>
+
+<h2 data-min="20" data-kind="concept">오토인코더와 잠재 공간</h2>
+<p><dfn data-t="autoencoder">오토인코더</dfn>는 입력을 그대로 출력하도록 학습하는 신경망이다. 가운데를 좁게 만들어, 입력을 짧은 벡터 $z$로 압축하는 인코더와 $z$에서 입력을 되살리는 디코더로 나눈다. 정답이 입력 자신이므로 레이블이 필요 없다.</p>
+<div class="flow"><div>입력 x<br>784</div><div>인코더<br>512 → 256</div><div class="hl">잠재 벡터 z<br>2</div><div>디코더<br>256 → 512</div><div>복원 x̂<br>784</div></div>
+<p>784개의 픽셀을 숫자 2개로 줄이려면 "무슨 숫자인지, 얼마나 기울었는지, 획이 굵은지"처럼 이미지를 가장 잘 요약하는 정보를 골라 담아야 한다. 이런 벡터들이 사는 공간을 <dfn data-t="latent-space">잠재 공간</dfn>이라 한다. 활성화 함수가 없는 오토인코더는 PCA(4일차)와 같은 부분 공간을 찾는다. 비선형 층을 넣으면 휘어진 구조도 펼 수 있다.</p>
+<p>그러면 아무 $z$나 디코더에 넣으면 새 숫자가 나올까? 그렇지 않다. 오토인코더는 학습 이미지의 코드만 복원하면 되므로 코드를 어디에 어떤 모양으로 놓을지 아무 제약이 없다. 어떤 분포에서 $z$를 뽑아야 실제 데이터와 같은 비율로 숫자가 나오는지 알 수 없고, 코드가 놓이지 않은 빈 곳에서 뽑은 $z$에 대해서는 디코더가 배운 적이 없다.</p>
+
+<h2 data-min="40" data-kind="concept">변분 오토인코더</h2>
+<p><dfn data-t="vae">VAE</dfn>(variational autoencoder, Kingma와 Welling, 2013)는 두 가지를 바꾼다. 인코더가 점이 아니라 <b>분포</b>를 내고, 그 분포들이 전체적으로 <b>표준정규분포</b>를 채우게 한다.</p>
+<ul>
+  <li>인코더는 이미지마다 평균 $\mu(x)$와 분산 $\sigma^2(x)$를 낸다: $q(z \mid x) = \mathcal{N}(\mu, \mathrm{diag}(\sigma^2))$.</li>
+  <li>디코더는 $z$에서 이미지의 분포 $p(x \mid z)$를 낸다.</li>
+  <li>생성할 때는 $z \sim \mathcal{N}(0, I)$를 뽑아 디코더에 넣는다.</li>
+</ul>
+<h3>손실은 어디서 나오는가</h3>
+<p>목표는 데이터의 로그 확률 $\ln p(x) = \ln \int p(x \mid z)\,p(z)\,dz$를 키우는 것이다. 그런데 모든 $z$에 대한 적분은 계산할 수 없다. 대신 언제나 이보다 작거나 같은 값(하한)을 키운다. $q(z \mid x)$를 곱하고 나눈 뒤, 로그가 오목하다는 성질(옌센 부등식: 평균의 로그 ≥ 로그의 평균)을 쓴다.</p>
+<p>$$\ln p(x) = \ln \mathbb{E}_{q}\!\left[\frac{p(x \mid z)\,p(z)}{q(z \mid x)}\right] \;\ge\; \mathbb{E}_{q}\!\left[\ln \frac{p(x \mid z)\,p(z)}{q(z \mid x)}\right] = \underbrace{\mathbb{E}_{q}[\ln p(x \mid z)]}_{\text{복원을 잘하는가}} - \underbrace{D_{KL}\big(q(z \mid x)\,\|\,p(z)\big)}_{\text{표준정규분포와 얼마나 다른가}}$$</p>
+<p>오른쪽을 <dfn data-t="elbo">ELBO</dfn>(evidence lower bound)라 한다. 손실은 그 음수, 즉 <b>복원 오차 + KL</b>이다. 정규분포끼리의 KL은 적분 없이 식으로 나온다.</p>
+<p>$$D_{KL} = \frac{1}{2}\sum_{j}\left(\mu_j^2 + \sigma_j^2 - 1 - \ln \sigma_j^2\right)$$</p>
+<div class="box ex" data-title="KL 계산"><p>차원 하나의 $\mu = 1$, $\sigma = 0.5$이면 $\frac{1}{2}(1 + 0.25 - 1 - \ln 0.25) = \frac{1}{2}(0.25 + 1.386) = 0.818$이다. $\mu = 0$, $\sigma = 1$이면 0이다. 그 차원은 어떤 이미지가 들어와도 같은 분포를 내므로 정보를 하나도 담지 않는다. KL은 "이 이미지에 대해 $z$에 담은 정보의 양"으로 읽을 수 있다.</p></div>
+<div class="viz-mount" data-viz="vae-latent"></div>
+<h3>재매개변수화 트릭</h3>
+<p>$z$를 $\mathcal{N}(\mu, \sigma^2)$에서 무작위로 뽑으면 역전파가 막힌다. "뽑는다"는 연산은 $\mu$와 $\sigma$로 미분할 수 없기 때문이다. <dfn data-t="reparameterization">재매개변수화 트릭</dfn>은 무작위성을 밖으로 빼낸다.</p>
+<p>$$z = \mu + \sigma \odot \epsilon, \qquad \epsilon \sim \mathcal{N}(0, I)$$</p>
+<p>분포는 똑같지만 이제 $z$는 $\mu$와 $\sigma$의 평범한 함수다. $\partial z / \partial \mu = 1$, $\partial z / \partial \sigma = \epsilon$이므로 기울기가 인코더로 흐른다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 176" width="640" role="img" aria-label="직접 뽑으면 기울기가 막히고, 재매개변수화하면 기울기가 평균과 표준편차로 흐른다">
+  <g font-size="12">
+    <text x="150" y="18" text-anchor="middle" class="s-tx" font-weight="600">직접 뽑기</text><text x="470" y="18" text-anchor="middle" class="s-tx" font-weight="600">재매개변수화</text>
+    <g stroke-width="1">
+      <rect x="28" y="64" width="64" height="40" rx="6" class="s-f2"/><rect x="224" y="64" width="50" height="40" rx="6" class="s-f2"/>
+      <rect x="348" y="64" width="64" height="40" rx="6" class="s-f2"/><rect x="546" y="64" width="50" height="40" rx="6" class="s-acs"/><rect x="452" y="124" width="70" height="34" rx="6" class="s-f"/>
+    </g>
+    <circle cx="158" cy="84" r="27" class="s-f" stroke-width="1.2"/>
+    <g text-anchor="middle" class="s-tx"><text x="60" y="88">μ, σ</text><text x="158" y="82">무작위</text><text x="158" y="96">추출</text><text x="249" y="88">z</text><text x="380" y="88">μ, σ</text><text x="487" y="88">μ + σ · ε</text><text x="571" y="88" class="s-txa">z</text><text x="487" y="146">ε ~ N(0, I)</text></g>
+    <path d="M92 84 H122" class="s-ln" stroke-width="1.3"/><polygon points="130,84 121,79.5 121,88.5" class="s-tx"/>
+    <path d="M185 84 H214" class="s-ln" stroke-width="1.3"/><polygon points="222,84 213,79.5 213,88.5" class="s-tx"/>
+    <path d="M412 84 H444" class="s-ln" stroke-width="1.3"/><polygon points="452,84 443,79.5 443,88.5" class="s-tx"/>
+    <path d="M524 84 H536" class="s-ln" stroke-width="1.3"/><polygon points="544,84 535,79.5 535,88.5" class="s-tx"/>
+    <path d="M487 122 V104" class="s-ln" stroke-width="1.3"/><polygon points="487,96 482.5,105 491.5,105" class="s-tx"/>
+    <path d="M246 56 Q210 34 186 56" class="s-red" stroke-width="1.8" fill="none"/><path d="M150 40 L166 56 M166 40 L150 56" class="s-red" stroke-width="2.4"/>
+    <path d="M568 56 Q474 20 390 54" class="s-ac" stroke-width="1.8" fill="none"/><polygon points="383,58 389.5,50 394,58" class="s-acf"/>
+    <text x="150" y="134" text-anchor="middle" class="s-txm">기울기가 막힌다</text><text x="585" y="46" text-anchor="middle" class="s-txa" font-size="11">기울기</text>
+  </g>
+</svg>
+<figcaption>무작위성을 입력 ε으로 빼내면 μ와 σ에서 z까지의 길이 미분 가능한 계산만으로 이어진다.</figcaption>
+</figure>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+# E[(z − 3)²]를 줄이는 μ, σ를 두 방법으로 구한 기울기로 비교한다. 정답: dμ = 2(μ − 3), dσ = 2σ
+mu, sig, n, trials = 1.0, 0.5, 16, 4000
+eps = rng.standard_normal((trials, n))
+z = mu + sig * eps
+f = (z - 3) ** 2
+reparam = (2 * (z - 3)).mean(1)                          # ∂f/∂z · ∂z/∂μ
+score = (f * (z - mu) / sig ** 2).mean(1)                # 뽑힌 값의 로그 확률을 미분하는 방법
+print(f"정답 dμ = {2 * (mu - 3):.2f}")
+print(f"재매개변수화   평균 {reparam.mean():.3f}   표준편차 {reparam.std():.3f}")
+print(f"로그 확률 미분 평균 {score.mean():.3f}   표준편차 {score.std():.3f}")
+plt.hist(score, 60, alpha=.5, label="log-prob gradient")
+plt.hist(reparam, 30, alpha=.7, label="reparameterized")
+plt.axvline(2 * (mu - 3), color="k", lw=1)
+plt.xlabel("estimated gradient (16 samples)"); plt.ylabel("count"); plt.legend(); plt.show()
+</code></pre>
+<p>표본을 직접 뽑고도 기울기를 어림하는 방법(로그 확률 미분)이 있지만, 값이 크게 흔들린다. 재매개변수화는 $f$의 기울기를 직접 쓰므로 표본이 적어도 안정적이다. 로그 확률 미분은 53일차의 정책 경사에서 다시 만난다.</p>
+
+<h2 data-min="15" data-kind="concept">VAE의 성질과 쓰임</h2>
+<ul>
+  <li><b>흐릿함.</b> 디코더는 같은 $z$에서 나올 수 있는 여러 이미지의 평균을 내는 것이 손실에 유리하다. 획이 조금씩 다른 숫자들의 평균은 흐릿하다.</li>
+  <li><b>사후 붕괴.</b> KL이 너무 강하면 모든 이미지의 $q(z \mid x)$가 $\mathcal{N}(0, I)$와 같아지고, $z$에 아무 정보도 남지 않는다.</li>
+  <li><b>β-VAE.</b> KL에 $\beta$를 곱해 균형을 조절한다. $\beta$가 작으면 복원이 좋아지고, 크면 표본이 좋아진다.</li>
+  <li><b>압축기로서의 쓰임.</b> 그림을 만드는 확산 모델의 다수는 VAE로 이미지를 작은 잠재 표현으로 줄인 뒤 그 안에서 작동한다(52일차). $512 \times 512 \times 3$ 이미지가 $64 \times 64 \times 4$로 48배 줄어든다.</li>
+  <li><b>이상 탐지.</b> 정상 데이터로만 학습하면 처음 보는 불량품은 복원 오차가 커진다.</li>
+</ul>
+
+<h2 data-min="70" data-kind="project">미니 프로젝트: MNIST VAE와 잠재 공간 지도</h2>
+<section class="project" data-title="같은 구조의 오토인코더와 VAE를 학습해 잠재 공간을 비교하고, 새 숫자를 만들기" data-min="70">
+<p class="lead">손글씨 숫자를 숫자 두 개로 압축하는 오토인코더와 VAE를 만들어 잠재 공간의 모양을 비교한다. 표준정규분포에서 뽑은 $z$로 숫자가 만들어지는지, 잠재 차원과 $\beta$가 무엇을 바꾸는지 실험한다.</p>
+<p><a class="colab" data-nb="d50_vae.ipynb">Colab에서 노트북 열기</a></p>
+{{RES:project}}
+</section>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>생성 모델은 $p(x)$를 배워 새 표본을 만든다. 오토인코더는 압축은 잘하지만 어떤 분포에서 $z$를 뽑아야 할지 알 수 없다.</li>
+  <li>VAE는 이미지마다 분포를 내고, 손실 = 복원 오차 + KL(ELBO의 음수)을 줄인다. KL이 잠재 공간을 표준정규분포로 채운다.</li>
+  <li>$z = \mu + \sigma\epsilon$으로 무작위성을 밖으로 빼면 역전파할 수 있다.</li>
+  <li>복원과 KL은 서로 당긴다. $\beta$와 잠재 차원으로 균형을 잡는다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"생성 모델이 배우는 것은?","o":["p(y | x)","p(x)","argmax y","결정 경계"],"a":1,"e":"데이터의 분포 자체를 배운다."},
+ {"q":"보통의 오토인코더에서 N(0, I)로 뽑은 z가 새 이미지 생성에 알맞지 않은 이유는?","o":["디코더가 작아서","코드가 표준정규분포를 따르도록 배운 적이 없어서","활성화 함수 때문에","손실이 0이라서"],"a":1,"e":"코드의 위치와 퍼진 정도에 아무 제약이 없었다."},
+ {"q":"VAE 손실의 두 항은?","o":["교차 엔트로피와 L2","복원 오차와 KL","생성자 손실과 판별자 손실","정확도와 손실"],"a":1,"e":"ELBO에 음의 부호를 붙인 것이다."},
+ {"q":"어떤 차원의 μ = 0, σ = 1이 모든 이미지에서 같다면?","o":["그 차원이 가장 중요하다","그 차원은 정보를 담지 않는다","KL이 무한대다","복원이 완벽하다"],"a":1,"e":"KL = 0. 이미지와 무관한 잡음이다."},
+ {"q":"재매개변수화 트릭이 필요한 이유는?","o":["메모리를 줄이려고","무작위 추출을 통해서는 기울기가 흐르지 않아서","KL을 계산하려고","z의 차원을 줄이려고"],"a":1,"e":"무작위성을 ε으로 빼내 μ, σ에 대한 미분을 가능하게 한다."},
+ {"q":"μ = 2, σ = 1인 차원의 KL은?","o":["0","1","2","4"],"a":2,"e":"(4 + 1 − 1 − 0)/2 = 2."},
+ {"q":"β를 0에 가깝게 하면 VAE는 무엇에 가까워지는가?","o":["GAN","보통의 오토인코더","PCA","분류기"],"a":1,"e":"KL의 제약이 사라져 복원만 신경 쓴다."},
+ {"q":"VAE의 이미지가 흐릿한 주된 이유는?","o":["해상도가 낮아서","가능한 여러 이미지의 평균을 내는 것이 손실에 유리해서","학습률이 커서","KL이 0이라서"],"a":1,"e":"픽셀별 복원 손실의 성질이다. GAN은 다른 방식으로 이를 피한다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>$\mu = (0.5, -1)$, $\sigma = (1, 0.5)$일 때 KL을 구하라.
+    <details class="sol"><summary>풀이</summary><p>첫째 차원 $\frac{1}{2}(0.25 + 1 - 1 - 0) = 0.125$. 둘째 차원 $\frac{1}{2}(1 + 0.25 - 1 - \ln 0.25) = 0.818$. 합 $0.943$.</p></details></li>
+  <li>인코더가 $\sigma$ 대신 $\ln \sigma^2$를 내게 하는 이유는 무엇인가?
+    <details class="sol"><summary>풀이</summary><p>$\sigma$는 양수여야 하지만 선형층의 출력은 음수일 수 있다. $\ln \sigma^2$는 모든 실수가 가능하고 $\sigma = \exp(\frac{1}{2} \ln \sigma^2)$로 항상 양수가 된다. KL 식에 $\ln \sigma^2$가 그대로 들어 있어 수치적으로도 안정적이다.</p></details></li>
+  <li>숫자 레이블 $y$를 함께 써서 원하는 숫자를 만드는 VAE는 어떻게 고치면 되는가?
+    <details class="sol"><summary>풀이</summary><p>인코더와 디코더의 입력에 $y$의 원-핫 벡터를 이어 붙인다(조건부 VAE). 디코더가 $y$를 이미 알므로 $z$에는 기울기나 굵기처럼 숫자와 무관한 정보만 담긴다. 생성할 때는 원하는 $y$와 $z \sim \mathcal{N}(0, I)$를 넣는다.</p></details></li>
+</ol>
