@@ -42,22 +42,22 @@
     const ui = V.shell(el, {
       title: '1차원 GAN: 두 신경망의 경기', desc: '실제 분포(회색)를 흉내 내도록 생성자를 학습한다. 생성자와 판별자는 모두 작은 신경망이고, 이 화면에서 실제로 학습된다.',
       how: ['회색 막대: 실제 데이터, 파란 막대: 생성자가 만든 표본, 붉은 선: 판별자가 "실제"라고 볼 확률 D(x)(오른쪽 축, 0~1).', '두 분포가 같아지면 판별자는 어디서나 0.5를 낸다.'],
-      try: ['"학습"을 눌러 파란 막대가 회색 쪽으로 옮겨 가는 모습을 본다.', '봉우리 두 개짜리 분포에서 파란 막대가 한쪽 봉우리에만 몰리는지 본다. 모드 붕괴다. "다시 시작"을 여러 번 눌러 시드에 따라 결과가 달라지는 것도 확인한다.', '판별자의 학습 횟수를 바꾸면 균형이 어떻게 달라지는지 본다.']
+      try: ['"학습"을 눌러 파란 막대가 회색 쪽으로 옮겨 가는 모습을 본다.', '학습 비율을 "1 : 10"으로 바꾸고 다시 시작한다. 생성자가 앞서가면 모든 표본이 한 점에 뭉친다(모드 붕괴). 판별자가 그 점을 가짜로 알아채면 생성자는 다른 봉우리로 통째로 옮겨 가기를 되풀이한다.', '비율을 "5 : 1"로 하면 판별자가 늘 앞서면서도 생성자에게 쓸모 있는 기울기를 주는지 본다.']
     });
     const cv = ui.canvas(ui.body, 300, { label: '1차원 GAN' }); const HN = 24, B = 96, LR = .008;
-    let mode = 'two', kD = 1, seed = 1, step = 0, G, D, run = false, r;
+    let mode = 'two', kD = 1, kG = 1, seed = 1, step = 0, G, D, run = false, r;
     function net(rr, i, o) { const m = (a, b, s) => Array.from({ length: a }, () => Float64Array.from({ length: b }, () => V.gauss(rr) * s)); const P = [m(i, HN, 1 / Math.sqrt(i)), m(1, HN, .5), m(HN, HN, 1 / Math.sqrt(HN)), m(1, HN, .1), m(HN, o, 1 / Math.sqrt(HN)), m(1, o, 0)]; return { P, M: P.map(p => p.map(q => new Float64Array(q.length))), S: P.map(p => p.map(q => new Float64Array(q.length))), t: 0 }; }
     function fwd(N, X) { const [W1, b1, W2, b2, W3, b3] = N.P, lay = (X, W, b, act) => X.map(x => { const o = new Float64Array(b[0].length); for (let j = 0; j < o.length; j++) { let s = b[0][j]; for (let i = 0; i < x.length; i++) s += x[i] * W[i][j]; o[j] = act ? Math.tanh(s) : s; } return o; }); const a = lay(X, W1, b1, 1), h = lay(a, W2, b2, 1), y = lay(h, W3, b3, 0); return { X, a, h, y }; }
     function back(N, c, dy) { const g = N.P.map(p => p.map(q => new Float64Array(q.length))), n = dy.length, dX = []; for (let k = 0; k < n; k++) { const step1 = (inp, d, W, gi, bi) => { const di = new Float64Array(inp.length); for (let j = 0; j < d.length; j++) { g[bi][0][j] += d[j]; for (let i = 0; i < inp.length; i++) { g[gi][i][j] += inp[i] * d[j]; di[i] += W[i][j] * d[j]; } } return di; }; let d = step1(c.h[k], dy[k], N.P[4], 4, 5); d = d.map((v, i) => v * (1 - c.h[k][i] ** 2)); d = step1(c.a[k], d, N.P[2], 2, 3); d = d.map((v, i) => v * (1 - c.a[k][i] ** 2)); dX.push(step1(c.X[k], d, N.P[0], 0, 1)); } return [g, dX]; }
     function adam(N, g) { N.t++; const c1 = 1 - .5 ** N.t, c2 = 1 - .999 ** N.t; N.P.forEach((p, a) => p.forEach((q, i) => { for (let j = 0; j < q.length; j++) { const m = N.M[a][i][j] = .5 * N.M[a][i][j] + .5 * g[a][i][j], s = N.S[a][i][j] = .999 * N.S[a][i][j] + .001 * g[a][i][j] ** 2; q[j] -= LR * (m / c1) / (Math.sqrt(s / c2) + 1e-8); } })); }
     const sg = v => 1 / (1 + Math.exp(-v)), real = n => Array.from({ length: n }, () => mode === 'one' ? [1.2 + .5 * V.gauss(r)] : r() < .5 ? [-1.8 + .35 * V.gauss(r)] : [1.8 + .35 * V.gauss(r)]), noise = n => Array.from({ length: n }, () => [V.gauss(r), V.gauss(r)]);
-    function train() { for (let k = 0; k < kD; k++) { const R = real(B), F = fwd(G, noise(B)).y, c = fwd(D, R.concat(F)); adam(D, back(D, c, c.y.map((y, i) => [(sg(y[0]) - (i < B ? 1 : 0)) / B]))[0]); } const cg = fwd(G, noise(B)), cd = fwd(D, cg.y); const dx = back(D, cd, cd.y.map(y => [(sg(y[0]) - 1) / B]))[1]; adam(G, back(G, cg, dx)[0]); step++; }
+    function train() { for (let k = 0; k < kD; k++) { const R = real(B), F = fwd(G, noise(B)).y, c = fwd(D, R.concat(F)); adam(D, back(D, c, c.y.map((y, i) => [(sg(y[0]) - (i < B ? 1 : 0)) / B]))[0]); } for (let k = 0; k < kG; k++) { const cg = fwd(G, noise(B)), cd = fwd(D, cg.y), dx = back(D, cd, cd.y.map(y => [(sg(y[0]) - 1) / B]))[1]; adam(G, back(G, cg, dx)[0]); } step++; }
     function reset() { r = V.rng(seed * 7919 + 13); G = net(r, 2, 1); D = net(r, 1, 1); step = 0; draw(); }
     ui.select({ label: '실제 분포', options: [['two', '봉우리 두 개'], ['one', '봉우리 한 개']], value: mode, onChange: v => { mode = v; reset(); } });
-    ui.slider({ label: '판별자 학습 횟수', min: 1, max: 5, step: 1, value: 1, fmt: v => v, onInput: v => { kD = v; } });
+    ui.select({ label: '학습 비율 (판별자 : 생성자)', options: [['1,1', '1 : 1 (균형)'], ['1,10', '1 : 10 (생성자가 앞섬)'], ['5,1', '5 : 1 (판별자가 앞섬)']], value: '1,1', onChange: v => { [kD, kG] = v.split(',').map(Number); reset(); } });
     const bt = ui.button({ label: '학습', primary: true, onClick: () => { run = !run; bt.setLabel(run ? '멈춤' : '학습'); if (run) loop(); } });
     ui.button({ label: '다시 시작', onClick: () => { seed++; reset(); } });
-    function loop() { if (!run || !el.isConnected) return; for (let i = 0; i < 8; i++) train(); draw(); if (step >= 3000) { run = false; bt.setLabel('학습'); return; } requestAnimationFrame(loop); }
+    function loop() { if (!run || !el.isConnected) return; for (let i = 0, m = kG > 1 ? 1 : kD > 1 ? 3 : 6; i < m; i++) train(); draw(); if (step >= (kG > 1 ? 600 : 2400)) { run = false; bt.setLabel('학습'); return; } requestAnimationFrame(loop); }
     function draw() {
       const pal = V.pal(); cv.size(); const c = cv.ctx, W = cv.w, H = cv.h, l = 34, rr = 34, b = H - 34, X = v => l + (v + 4) / 8 * (W - l - rr), NB = 48, hist = A => { const h = new Array(NB).fill(0); A.forEach(a => { const i = Math.floor((a[0] + 4) / 8 * NB); if (i >= 0 && i < NB) h[i]++; }); return h.map(v => v / A.length * NB / 8); };
       const sr = r; r = V.rng(99); const R = hist(real(3000)), Z = fwd(G, noise(1500)).y, F = hist(Z); r = sr; const top = Math.max(1, Math.min(2.4, Math.max(...R, ...F))), Y = p => b - Math.min(p, top) / top * (b - 16), bw = (W - l - rr) / NB;
@@ -65,8 +65,8 @@
       const xs = V.linspace(-4, 4, 160), dy = fwd(D, xs.map(v => [v])).y.map(v => sg(v[0])); c.strokeStyle = pal.series[1]; c.lineWidth = 2.4; c.beginPath(); xs.forEach((v, i) => c.lineTo(X(v), b - dy[i] * (b - 16))); c.stroke();
       c.strokeStyle = V.rgba(pal.series[1], .5); c.lineWidth = 1; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(l, b - .5 * (b - 16)); c.lineTo(W - rr, b - .5 * (b - 16)); c.stroke(); c.setLineDash([]);
       c.strokeStyle = pal.border2; c.beginPath(); c.moveTo(l, b); c.lineTo(W - rr, b); c.stroke(); [-4, -2, 0, 2, 4].forEach(v => text(c, v, X(v), b + 13, { font: SM, color: pal.muted })); [0, .5, 1].forEach(v => text(c, v, W - rr + 14, b - v * (b - 16), { font: SM, color: pal.series[1] })); text(c, 'D(x)', W - rr - 6, 9, { font: SM, color: pal.series[1], align: 'right' });
-      const left = Z.filter(z => z[0] < 0).length / Z.length, md = Z.reduce((s, z) => s + z[0], 0) / Z.length;
-      ui.setRO(`스텝 ${step}   생성 표본: 평균 ${md.toFixed(2)}` + (mode === 'two' ? `, 왼쪽 봉우리 쪽 ${(100 * left).toFixed(0)}% · 오른쪽 ${(100 - 100 * left).toFixed(0)}% (실제는 50 : 50)` : ' (실제 평균 1.20)'));
+      const left = Z.filter(z => z[0] < 0).length / Z.length, md = Z.reduce((s, z) => s + z[0], 0) / Z.length, sd = Math.sqrt(Z.reduce((s, z) => s + (z[0] - md) ** 2, 0) / Z.length);
+      ui.setRO(`스텝 ${step}   생성 표본: 평균 ${md.toFixed(2)}, 표준편차 ${sd.toFixed(2)}` + (mode === 'two' ? `, 왼쪽 봉우리 쪽 ${(100 * left).toFixed(0)}% · 오른쪽 ${(100 - 100 * left).toFixed(0)}% (실제는 표준편차 1.83, 50 : 50)` : ' (실제는 평균 1.20, 표준편차 0.50)'));
     }
     ui.legend(ui.body, [{ color: '#9aa0a8', label: '실제 데이터' }, { color: V.pal().series[0], label: '생성 표본' }, { color: V.pal().series[1], label: '판별자 D(x)' }]);
     reset(); for (let i = 0; i < 60; i++) train(); draw(); V.onEnv(el, draw);
