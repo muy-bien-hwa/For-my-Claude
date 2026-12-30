@@ -1,4 +1,4 @@
-/* 7주차 시각화: 셀프 어텐션 계산(QKV), 문장 어텐션과 마스크 */
+/* 7주차 시각화: 셀프 어텐션(QKV), 문장 어텐션과 마스크, 트랜스포머 블록, 위치 인코딩, LoRA, 이미지 패치 */
 (function () {
   'use strict';
   const fmt = V.fmt;
@@ -113,6 +113,135 @@
       ui.setRO(`질의 "${lab(S.t[sel])}": ` + top3.map(([w, j]) => `${lab(S.t[j])} ${w.toFixed(2)}`).join(', ') + `   (행의 합 ${A[sel].reduce((p, q) => p + q, 0).toFixed(2)})`);
     }
     c1.drag({ down: (x, y) => { const n = SENT[key].t.length; sel = V.clamp(Math.round((y - 22) / ((c1.h - 44) / (n - 1))), 0, n - 1); draw(); } });
+    draw(); V.onEnv(el, draw);
+  });
+
+  /* ===== 3. 트랜스포머 블록 ===== */
+  const num = n => Math.round(n).toLocaleString('en-US');
+  V.register('transformer-block', el => {
+    const ui = V.shell(el, {
+      title: '트랜스포머 블록: 무엇이 어디로 흐르는가',
+      desc: '블록 하나의 데이터 흐름이다. 상자를 누르면 하는 일, 출력 형상, 파라미터 수가 나온다. 슬라이더로 모델의 크기를 바꾼다.',
+      how: ['왼쪽: 아래에서 위로 흐른다. 바깥쪽 굵은 선이 잔차 연결(지름길)이고, ⊕에서 더해진다.', '오른쪽: 파라미터가 어디에 있는지 보여 주는 막대다. 토큰 임베딩은 출력층과 공유한다고 본다.'],
+      try: ['헤드 수를 바꿔도 파라미터 수가 변하지 않는 것을 확인한다.', '차원 d를 두 배로 하면 블록의 파라미터가 약 네 배가 된다.', 'Post-LN으로 바꾸면 지름길 위에 LN이 놓인다. 입력이 그대로 끝까지 전달되지 않는다.', 'GPT-2 small(d = 768, h = 12, 12층)에 맞추면 전체가 약 1억 2,400만 개가 된다.']
+    });
+    const row = ui.row(2), c1 = ui.canvas(ui.panel(row, '블록의 데이터 흐름'), 430), p2 = ui.panel(row, '파라미터의 위치'), c2 = ui.canvas(p2, 190);
+    const info = document.createElement('div'); info.style.cssText = 'font-size:13.5px;line-height:1.75;margin-top:10px;min-height:120px'; p2.appendChild(info);
+    let d = 256, h = 8, L = 6, pre = true, sel = 'mha', boxes = [];
+    ui.select({ label: '정규화 위치', options: [['pre', 'Pre-LN (요즘)'], ['post', 'Post-LN (원 논문)']], value: 'pre', onChange: v => { pre = v === 'pre'; draw(); } });
+    ui.slider({ label: '차원 d', min: 0, max: 5, step: 1, value: 2, fmt: v => [64, 128, 256, 512, 768, 1024][v], onInput: v => { d = [64, 128, 256, 512, 768, 1024][v]; draw(); } });
+    ui.slider({ label: '헤드 h', min: 0, max: 4, step: 1, value: 3, fmt: v => [1, 2, 4, 8, 16][v], onInput: v => { h = [1, 2, 4, 8, 16][v]; draw(); } });
+    ui.slider({ label: '블록 수 L', min: 1, max: 24, step: 1, value: 6, fmt: v => v, onInput: v => { L = v; draw(); } });
+    const VOC = 50257, TM = 1024;
+    const DESC = {
+      in: () => ['입력', `토큰마다 길이 ${d}인 벡터. 형상 (T, ${d}). 첫 블록에는 토큰 임베딩 + 위치 정보가 들어온다.`, 0],
+      ln1: () => ['층 정규화', `토큰마다 벡터의 평균을 0, 분산을 1로 맞추고 γ, β를 적용한다. 형상은 그대로 (T, ${d}).`, 2 * d],
+      mha: () => ['멀티헤드 어텐션', `토큰끼리 정보를 섞는다. 헤드 ${h}개가 각각 ${d / h}차원에서 따로 본다. 가중치 (${h}, T, T), 출력 (T, ${d}).`, 4 * d * d + 4 * d],
+      add1: () => ['더하기 (잔차)', '어텐션의 출력을 지름길로 온 입력에 더한다. 파라미터가 없다.', 0],
+      ln2: () => ['층 정규화', `FFN 쪽의 층 정규화. 형상 (T, ${d}).`, 2 * d],
+      ffn: () => ['FFN', `토큰마다 따로 ${d} → ${4 * d} → ${d}. 가운데에 GELU. 토큰끼리는 섞이지 않는다.`, 8 * d * d + 5 * d],
+      add2: () => ['더하기 (잔차)', 'FFN의 출력을 더한다. 이 결과가 다음 블록의 입력이다.', 0],
+      out: () => ['출력', `형상 (T, ${d}). 입력과 같으므로 블록을 몇 개든 쌓을 수 있다.`, 0]
+    };
+    function draw() {
+      const pal = V.pal(); c1.size(); c2.size(); const c = c1.ctx, W = c1.w, H = c1.h, x = W * .46, bw = Math.min(170, W * .5), sx = x + bw / 2 + 30;
+      const seq = pre ? ['in', 'ln1', 'mha', 'add1', 'ln2', 'ffn', 'add2', 'out'] : ['in', 'mha', 'add1', 'ln1', 'ffn', 'add2', 'ln2', 'out'];
+      const Y = {}; seq.forEach((k, i) => { Y[k] = H - 22 - i * (H - 44) / 7; }); boxes = [];
+      c.strokeStyle = pal.text2; c.lineWidth = 1.5; for (let i = 0; i + 1 < seq.length; i++) V.arrowPx(c, x, Y[seq[i]] - 14, x, Y[seq[i + 1]] + 15, pal.text2, 1.4, 6);
+      const skip = (from, to) => { const y0 = Y[from] - 22, y1 = Y[to]; c.strokeStyle = pal.accent; c.lineWidth = 3; c.beginPath(); c.moveTo(x, y0); c.lineTo(sx, y0); c.lineTo(sx, y1); c.lineTo(x + 18, y1); c.stroke(); V.arrowPx(c, x + 24, y1, x + 13, y1, pal.accent, 3, 8); };
+      skip('in', 'add1'); skip(pre ? 'add1' : 'ln1', 'add2');
+      text(c, '지름길', sx + 6, (Y.in + Y.add1) / 2, { align: 'left', font: '11px "Noto Sans KR", sans-serif', color: pal.accent });
+      const names = { in: '입력 x', ln1: 'LN', mha: '멀티헤드 어텐션', ln2: 'LN', ffn: 'FFN', out: '출력 (다음 블록으로)' };
+      seq.forEach(k => {
+        const y = Y[k], on = k === sel;
+        if (k.startsWith('add')) { c.beginPath(); c.arc(x, y, 12, 0, 7); c.fillStyle = on ? pal.accentSoft : pal.surface; c.fill(); c.strokeStyle = on ? pal.accent : pal.text2; c.lineWidth = on ? 2.4 : 1.5; c.stroke(); text(c, '+', x, y + 1, { bold: true }); boxes.push([k, x - 16, y - 16, 32, 32]); return; }
+        if (k === 'in' || k === 'out') { text(c, names[k], x, y, { bold: on, color: on ? pal.accent : pal.text }); boxes.push([k, x - bw / 2, y - 14, bw, 28]); return; }
+        const w = k.startsWith('ln') ? bw * .55 : bw; c.fillStyle = on ? pal.accentSoft : pal.surface2; c.strokeStyle = on ? pal.accent : pal.border2; c.lineWidth = on ? 2.4 : 1.3;
+        c.beginPath(); c.rect(x - w / 2, y - 15, w, 30); c.fill(); c.stroke(); text(c, names[k], x, y, { bold: !k.startsWith('ln') }); boxes.push([k, x - w / 2, y - 15, w, 30]);
+      });
+      const att = L * (4 * d * d + 4 * d), ff = L * (8 * d * d + 5 * d), ln = L * 4 * d + 2 * d, emb = VOC * d + TM * d, tot = att + ff + ln + emb;
+      const b = c2.ctx, rows = [['임베딩 (어휘 50,257 + 위치 1,024)', emb, 2], [`어텐션 × ${L}`, att, 0], [`FFN × ${L}`, ff, 1], ['층 정규화', ln, 4]];
+      rows.forEach(([n, v, k], i) => { const y = 14 + i * 44, w = (c2.w - 8) * v / tot; text(b, n, 2, y, { align: 'left', font: '12px "Noto Sans KR", sans-serif' }); text(b, `${num(v)} (${(100 * v / tot).toFixed(1)}%)`, c2.w - 2, y, { align: 'right', font: V.MONO, color: pal.text2 }); b.fillStyle = pal.surface3; b.fillRect(2, y + 11, c2.w - 8, 12); b.fillStyle = pal.series[k]; b.fillRect(2, y + 11, Math.max(1.5, w), 12); });
+      const [t, s, p] = DESC[sel](); info.innerHTML = `<b>${t}</b><br>${s}<br><span class="muted">파라미터 ${p ? num(p) + '개 (블록 하나)' : '없음'}</span>`;
+      ui.setRO(`블록 하나 ${num(12 * d * d + 13 * d)}개,  전체 ${num(tot)}개 (약 ${(tot / 1e6).toFixed(1)}M)`);
+    }
+    c1.drag({ down: (px, py) => { const b = boxes.find(([, x, y, w, hh]) => px >= x - 4 && px <= x + w + 4 && py >= y - 4 && py <= y + hh + 4); if (b) { sel = b[0]; draw(); } } });
+    draw(); V.onEnv(el, draw);
+  });
+
+  /* ===== 4. 위치 인코딩 ===== */
+  V.register('pos-encoding', el => {
+    const ui = V.shell(el, {
+      title: '사인파 위치 인코딩', desc: '왼쪽은 위치(세로)마다 더해지는 벡터(가로)이고, 오른쪽은 고른 위치의 벡터와 다른 모든 위치의 벡터를 점곱한 값이다.',
+      how: ['왼쪽 그림의 한 행이 한 위치의 인코딩이다. 파랑은 양수, 빨강은 음수다. 왼쪽 차원은 위치가 바뀔 때마다 빠르게, 오른쪽 차원은 천천히 변한다.', '오른쪽 곡선의 꼭대기는 언제나 고른 위치에 있고, 모양은 위치를 바꿔도 같다. 점곱이 두 위치의 간격에만 의존하기 때문이다.'],
+      try: ['위치를 옮기며 오른쪽 곡선이 모양을 유지한 채 평행이동하는지 본다.', '밑을 100으로 줄이면 모든 차원이 빠르게 진동해, 먼 위치끼리 점곱이 다시 커져 헷갈리기 시작한다.', '차원을 8로 줄이면 위치를 구별하는 정보가 줄어 곡선이 울퉁불퉁해진다.']
+    });
+    const row = ui.row(2), c1 = ui.canvas(ui.panel(row, '인코딩 (행: 위치 0~63, 열: 차원)'), 300), c2 = ui.canvas(ui.panel(row, '고른 위치와의 점곱'), 300);
+    let d = 64, pos = 20, base = 10000; const T = 64;
+    ui.slider({ label: '위치', min: 0, max: 63, step: 1, value: 20, fmt: v => v, onInput: v => { pos = v; draw(); } });
+    ui.slider({ label: '차원 d', min: 1, max: 5, step: 1, value: 4, fmt: v => 2 ** (v + 2), onInput: v => { d = 2 ** (v + 2); draw(); } });
+    ui.select({ label: '밑', options: [[100, '100'], [10000, '10,000 (논문)']], value: 10000, onChange: v => { base = +v; draw(); } });
+    const pe = p => Array.from({ length: d }, (_, i) => { const w = 1 / base ** (2 * Math.floor(i / 2) / d); return i % 2 ? Math.cos(p * w) : Math.sin(p * w); });
+    function draw() {
+      const pal = V.pal(); c1.size(); c2.size(); const E = Array.from({ length: T }, (_, p) => pe(p)), c = c1.ctx, l = 26, cw = (c1.w - l - 2) / d, ch = (c1.h - 22) / T;
+      E.forEach((r, p) => r.forEach((v, i) => { c.fillStyle = V.cmapCss('div', .5 + .5 * v); c.fillRect(l + i * cw, p * ch, cw + .6, ch + .6); }));
+      c.strokeStyle = pal.text; c.lineWidth = 2; c.strokeRect(l, pos * ch - 1, d * cw, ch + 2); [0, 20, 40, 60].forEach(p => text(c, p, l - 5, (p + .5) * ch, { align: 'right', font: '10.5px sans-serif', color: pal.muted }));
+      text(c, '차원 0', l, c1.h - 9, { align: 'left', font: '10.5px "Noto Sans KR", sans-serif', color: pal.muted }); text(c, `차원 ${d - 1}`, c1.w - 2, c1.h - 9, { align: 'right', font: '10.5px "Noto Sans KR", sans-serif', color: pal.muted });
+      const dot = E.map(r => r.reduce((s, v, i) => s + v * E[pos][i], 0)), P = V.plot(c2, { x: [0, 63], y: [Math.min(-2, ...dot) * 1.05, d / 2 * 1.08], xlabel: '위치', ylabel: '점곱' }).axes({ zero: true });
+      P.line(dot.map((v, i) => [i, v]), pal.series[0], 2.4); P.line([[pos, Math.min(-2, ...dot)], [pos, d / 2]], pal.series[1], 1.4, [4, 4]);
+      ui.setRO(`위치 ${pos}: 자기 자신과의 점곱 ${(d / 2).toFixed(1)}, 옆 칸 ${dot[Math.min(63, pos + 1)].toFixed(1)}, 10칸 떨어진 곳 ${dot[pos + 10 < T ? pos + 10 : pos - 10].toFixed(1)}`);
+    }
+    draw(); V.onEnv(el, draw);
+  });
+
+  /* ===== 5. LoRA ===== */
+  V.register('lora', el => {
+    const ui = V.shell(el, {
+      title: 'LoRA: 바꿀 양을 좁은 행렬 두 개로 나타낸다', desc: '미세조정으로 가중치를 바꿔야 할 양 ΔW(16×16)를 두 행렬의 곱 BA로 근사한다. ΔW는 랭크 3짜리 변화에 작은 잡음을 더해 만든 예시다.',
+      how: ['왼쪽부터 목표 ΔW, 랭크 r로 만든 최선의 근사 BA, 남은 오차다. 파랑은 양수, 빨강은 음수다.', '아래 숫자는 실제 크기의 층(d × d)에서 학습할 파라미터 수를 비교한 것이다.'],
+      try: ['r을 1부터 늘리며 오차가 언제 급히 줄어드는지 본다. ΔW의 진짜 랭크인 3에서 거의 사라진다.', '차원 d를 4,096으로 올리면 r = 8인 LoRA는 전체의 0.4%만 학습한다.', '잡음을 키우면 r을 늘려야만 오차가 준다. 바꿔야 할 양이 저랭크가 아니면 LoRA도 한계가 있다.']
+    });
+    const row = ui.row(3), cs = ['목표 ΔW', 'BA (랭크 r)', '오차 ΔW − BA'].map(t => ui.canvas(ui.panel(row, t), 0, { aspect: 1, minH: 120, maxH: 230 }));
+    const N = 16; let r = 2, noise = .1, dim = 768;
+    ui.slider({ label: '랭크 r', min: 1, max: 16, step: 1, value: 2, fmt: v => v, onInput: v => { r = v; draw(); } });
+    ui.slider({ label: '잡음', min: 0, max: 1, step: .05, value: .1, fmt: v => v.toFixed(2), onInput: v => { noise = v; draw(); } });
+    ui.select({ label: '층의 차원 d', options: [[768, '768'], [2048, '2,048'], [4096, '4,096']], value: 768, onChange: v => { dim = +v; draw(); } });
+    function target() { const g = V.rng(7), U = Array.from({ length: 3 }, () => Array.from({ length: N }, () => V.gauss(g))), Vv = Array.from({ length: 3 }, () => Array.from({ length: N }, () => V.gauss(g))); return Array.from({ length: N }, (_, i) => Array.from({ length: N }, (_, j) => [1, .7, .5].reduce((s, a, k) => s + a * U[k][i] * Vv[k][j], 0) + noise * V.gauss(g))); }
+    function lowrank(M, k) {                                 // 거듭제곱 반복으로 특잇값을 하나씩 뺀다
+      const R = M.map(q => q.slice()), A = M.map(q => q.map(() => 0)), g = V.rng(3);
+      for (let t = 0; t < k; t++) { let v = Array.from({ length: N }, () => V.gauss(g)), u; for (let it = 0; it < 60; it++) { u = R.map(q => q.reduce((s, a, j) => s + a * v[j], 0)); const nu = Math.hypot(...u) || 1; u = u.map(a => a / nu); v = v.map((_, j) => R.reduce((s, q, i) => s + q[j] * u[i], 0)); const nv = Math.hypot(...v) || 1; if (it < 59) v = v.map(a => a / nv); } for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { A[i][j] += u[i] * v[j]; R[i][j] -= u[i] * v[j]; } }
+      return [A, R];
+    }
+    const fro = M => Math.sqrt(M.flat().reduce((s, v) => s + v * v, 0));
+    function draw() {
+      const M = target(), [A, R] = lowrank(M, r), mx = Math.max(...M.flat().map(Math.abs));
+      [M, A, R].forEach((X, k) => { const cv = cs[k]; cv.size(); const s = Math.min(cv.w, cv.h) / N, ox = (cv.w - s * N) / 2; X.forEach((q, i) => q.forEach((v, j) => { cv.ctx.fillStyle = V.cmapCss('div', .5 + .5 * V.clamp(v / mx, -1, 1)); cv.ctx.fillRect(ox + j * s, i * s, s - .7, s - .7); })); });
+      const full = dim * dim, lo = 2 * dim * r; ui.setRO(`남은 오차 ${(100 * fro(R) / fro(M)).toFixed(1)}%.  d = ${num(dim)}인 층: 전체 ${num(full)}개, LoRA 2dr = ${num(lo)}개 (${(100 * lo / full).toFixed(2)}%)`);
+    }
+    draw(); V.onEnv(el, draw);
+  });
+
+  /* ===== 6. 이미지 패치 토큰 ===== */
+  V.register('vit-patches', el => {
+    const ui = V.shell(el, {
+      title: '이미지를 패치 토큰으로 자르기', desc: '224×224 이미지를 P×P 조각으로 잘라 한 줄로 펴면 토큰의 열이 된다. 패치를 누르면 몇 번째 토큰인지 보인다.',
+      how: ['왼쪽: 원본 위의 격자. 강조된 칸이 고른 패치다. 오른쪽: 왼쪽 위부터 차례로 편 토큰의 열(앞부분).', '트랜스포머에게 이미지는 이 토큰의 열이다. 어떤 패치가 위아래로 이웃했는지는 위치 임베딩으로 배워야 한다.'],
+      try: ['패치 크기를 32 → 16 → 8로 줄이면 토큰 수가 네 배씩 늘고, 어텐션 행렬은 열여섯 배씩 커진다.', '세로로 붙어 있는 두 패치를 차례로 눌러 번호가 얼마나 떨어져 있는지 본다.']
+    });
+    const row = ui.row(2), c1 = ui.canvas(ui.panel(row, '원본과 패치 격자'), 0, { aspect: 1, minH: 200, maxH: 320 }), c2 = ui.canvas(ui.panel(row, '토큰의 열 (행을 바꿔 가며 표시)'), 0, { aspect: 1, minH: 200, maxH: 320 });
+    let P = 32, sel = 24;
+    ui.select({ label: '패치 크기 P', options: [[56, '56'], [32, '32 (ViT-B/32)'], [16, '16 (ViT-B/16)'], [8, '8']], value: 32, onChange: v => { const o = 224 / P, y = Math.floor(sel / o) / o, x = (sel % o) / o; P = +v; const n = 224 / P; sel = Math.floor(y * n) * n + Math.floor(x * n); draw(); } });
+    const img = document.createElement('canvas'); img.width = img.height = 224;
+    (function () { const g = img.getContext('2d'); let q = g.createLinearGradient(0, 0, 0, 140); q.addColorStop(0, '#7db4e8'); q.addColorStop(1, '#dcebf7'); g.fillStyle = q; g.fillRect(0, 0, 224, 140); g.fillStyle = '#f5cf57'; g.beginPath(); g.arc(178, 42, 20, 0, 7); g.fill(); g.fillStyle = '#5f7f9f'; g.beginPath(); g.moveTo(0, 140); g.lineTo(60, 70); g.lineTo(110, 140); g.fill(); g.fillStyle = '#7893ad'; g.beginPath(); g.moveTo(70, 140); g.lineTo(140, 84); g.lineTo(224, 140); g.fill(); g.fillStyle = '#6fa35c'; g.fillRect(0, 138, 224, 86); g.fillStyle = '#c9b08a'; g.beginPath(); g.moveTo(96, 224); g.lineTo(112, 160); g.lineTo(126, 160); g.lineTo(158, 224); g.fill(); g.fillStyle = '#d9604c'; g.fillRect(40, 124, 56, 44); g.fillStyle = '#8c3b2e'; g.beginPath(); g.moveTo(32, 126); g.lineTo(68, 96); g.lineTo(104, 126); g.fill(); g.fillStyle = '#fff3d6'; g.fillRect(50, 134, 13, 13); g.fillRect(74, 134, 13, 13); g.fillStyle = '#5a3a24'; g.fillRect(61, 150, 13, 18); g.fillStyle = '#5b4630'; g.fillRect(180, 130, 9, 34); g.fillStyle = '#3f7d43'; g.beginPath(); g.arc(184, 116, 24, 0, 7); g.fill(); })();
+    function draw() {
+      const pal = V.pal(); c1.size(); c2.size(); const n = 224 / P, s = Math.min(c1.w, c1.h), k = s / 224, a = c1.ctx, b = c2.ctx; a.imageSmoothingEnabled = b.imageSmoothingEnabled = true;
+      a.drawImage(img, 0, 0, s, s); a.strokeStyle = 'rgba(255,255,255,.75)'; a.lineWidth = P < 16 ? .5 : 1; for (let i = 0; i <= n; i++) { a.beginPath(); a.moveTo(i * P * k, 0); a.lineTo(i * P * k, s); a.moveTo(0, i * P * k); a.lineTo(s, i * P * k); a.stroke(); }
+      const sx = sel % n, sy = Math.floor(sel / n); a.strokeStyle = pal.series[1]; a.lineWidth = 3; a.strokeRect(sx * P * k, sy * P * k, P * k, P * k);
+      const per = P >= 56 ? 4 : P >= 32 ? 7 : 9, gap = 4, t = (Math.min(c2.w, c2.h) - gap * (per - 1)) / per - 2, rows = Math.floor((c2.h + 2) / (t + 16)), page = per * rows, st = Math.floor(sel / page) * page;
+      for (let i = 0; i < page && st + i < n * n; i++) { const id = st + i, x = (i % per) * (t + gap) + 2, y = Math.floor(i / per) * (t + 16) + 2; b.drawImage(img, (id % n) * P, Math.floor(id / n) * P, P, P, x, y, t, t); if (id === sel) { b.strokeStyle = pal.series[1]; b.lineWidth = 3; b.strokeRect(x, y, t, t); } text(b, id, x + t / 2, y + t + 8, { font: '10px sans-serif', color: id === sel ? pal.series[1] : pal.muted }); }
+      ui.setRO(`토큰 ${n}×${n} = ${num(n * n)}개, 토큰 하나 = ${P}×${P}×3 = ${num(P * P * 3)}개의 수.  어텐션 행렬 ${num((n * n) ** 2)}칸.  고른 패치: ${sel}번 (${sy + 1}행 ${sx + 1}열)`);
+    }
+    c1.drag({ down: (x, y) => { const s = Math.min(c1.w, c1.h), n = 224 / P; if (x < s && y < s) { sel = Math.floor(y / s * n) * n + Math.floor(x / s * n); draw(); } } });
     draw(); V.onEnv(el, draw);
   });
 
