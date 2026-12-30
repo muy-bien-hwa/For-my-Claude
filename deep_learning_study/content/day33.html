@@ -219,7 +219,7 @@ plt.legend(); plt.show()
 
 <h2 data-min="45" data-kind="project">미니 프로젝트: 평범한 망과 ResNet 비교</h2>
 <section class="project" data-title="같은 구조에서 잔차 연결만 바꾼 네 모델을 학습해 성능 저하 문제를 재현하기" data-min="45">
-<p class="lead">He et al.(2016)의 CIFAR-10 실험을 작게 재현한다. 깊이 20과 56, 잔차 연결 있음과 없음의 네 모델을 같은 조건으로 학습해, 평범한 망은 깊을수록 학습 오차가 커지고 ResNet은 깊을수록 좋아지는지 확인한다.</p>
+<p class="lead">He et al.(2016)의 CIFAR-10 실험을 작게 재현한다. 깊이 20과 56, 잔차 연결 있음과 없음의 네 모델을 같은 조건으로 학습해, 평범한 망은 깊을수록 학습 오차가 커지는지, 잔차 연결이 이 문제를 없애는지 확인한다.</p>
 <p><a class="colab" data-nb="d33_resnet.ipynb">Colab에서 노트북 열기</a></p>
 <ol class="steps">
 <li><b>블록과 모델.</b> 같은 <code>Block</code> 클래스에서 <code>residual</code> 인자로 지름길만 켜고 끈다. 그래야 비교가 공정하다.
@@ -243,6 +243,117 @@ plt.legend(); plt.show()
             out = out + self.shortcut(x)                        # F(x) + x
         return F.relu(out)
 </code></pre></li>
-{{RES:project}}
+<li><b>조건.</b> CIFAR-10 학습 이미지 1만 장, 15에폭, SGD(모멘텀 0.9), 원사이클 학습률(최대 0.1), 배치 128, 증강(자르기 + 뒤집기)을 네 모델에 똑같이 쓴다. 성능 저하는 최적화의 문제라 <b>학습 오차</b>를 먼저 본다.
+<table>
+  <thead><tr><th>모델</th><th>파라미터</th><th>학습 손실</th><th>학습 오차</th><th>테스트 정확도</th></tr></thead>
+  <tbody><tr><td>평범한 망-20</td><td>269,722</td><td>0.835</td><td>29.8%</td><td>69.0%</td></tr><tr><td>평범한 망-56</td><td>853,018</td><td>1.924</td><td>73.3%</td><td>27.9%</td></tr><tr><td>ResNet-20</td><td>272,474</td><td>0.584</td><td>20.3%</td><td>75.7%</td></tr><tr><td>ResNet-56</td><td>855,770</td><td>0.617</td><td>21.7%</td><td>74.8%</td></tr></tbody>
+</table>
+<figure class="fig">
+<svg viewBox="0 0 640 270" width="640" role="img" aria-label="에폭별 학습 오차">
+  <g font-size="12">
+  <line x1="62" y1="224.0" x2="624" y2="224.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="228.0" text-anchor="end" class="s-txm" font-size="11">10</text>
+  <line x1="62" y1="171.5" x2="624" y2="171.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="175.5" text-anchor="end" class="s-txm" font-size="11">30</text>
+  <line x1="62" y1="119.0" x2="624" y2="119.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="123.0" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="66.5" x2="624" y2="66.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="70.5" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="240" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="240" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="240" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="240" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="240" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="240" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="240" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="240" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="210" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,45.4 102.1,68.8 142.3,79.9 182.4,94.3 222.6,103.7 262.7,114.7 302.9,123.1 343.0,131.7 383.1,138.5 423.3,144.6 463.4,151.4 503.6,159.2 543.7,162.4 583.9,170.0 624.0,172.0" class="s-red" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,17.6 102.1,22.9 142.3,26.4 182.4,41.4 222.6,45.3 262.7,48.3 302.9,54.2 343.0,56.2 383.1,54.4 423.3,44.1 463.4,45.9 503.6,47.6 543.7,52.4 583.9,57.9 624.0,57.8" class="s-red" stroke-width="2" fill="none"/>
+  <polyline points="62.0,59.0 102.1,88.8 142.3,110.2 182.4,124.0 222.6,136.5 262.7,148.7 302.9,155.5 343.0,160.1 383.1,166.1 423.3,169.3 463.4,178.3 503.6,182.4 543.7,188.9 583.9,195.0 624.0,197.0" class="s-ac" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,51.4 102.1,73.0 142.3,93.1 182.4,103.4 222.6,122.8 262.7,136.4 302.9,143.4 343.0,149.7 383.1,158.1 423.3,164.1 463.4,171.3 503.6,175.0 543.7,182.1 583.9,189.4 624.0,193.2" class="s-ac" stroke-width="2" fill="none"/>
+  <rect x="494.8" y="18" width="115.2" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="500.8" y1="30" x2="524.8" y2="30" class="s-red" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="530.8" y="34" class="s-tx" font-size="11">평범한 망-20</text>
+  <line x1="500.8" y1="48" x2="524.8" y2="48" class="s-red" stroke-width="2"/>
+  <text x="530.8" y="52" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="500.8" y1="66" x2="524.8" y2="66" class="s-ac" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="530.8" y="70" class="s-tx" font-size="11">ResNet-20</text>
+  <line x1="500.8" y1="84" x2="524.8" y2="84" class="s-ac" stroke-width="2"/>
+  <text x="530.8" y="88" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="262" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="119.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 119.0)">학습 오차 (%)</text>
+  </g>
+</svg>
+<figcaption>학습 오차. 붉은 실선(평범한 망-56)만 거의 내려가지 않는다.</figcaption>
+</figure>
+<figure class="fig">
+<svg viewBox="0 0 640 270" width="640" role="img" aria-label="에폭별 테스트 정확도">
+  <g font-size="12">
+  <line x1="62" y1="224.0" x2="624" y2="224.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="228.0" text-anchor="end" class="s-txm" font-size="11">10</text>
+  <line x1="62" y1="171.5" x2="624" y2="171.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="175.5" text-anchor="end" class="s-txm" font-size="11">30</text>
+  <line x1="62" y1="119.0" x2="624" y2="119.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="123.0" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="66.5" x2="624" y2="66.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="70.5" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="240" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="240" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="240" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="240" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="240" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="240" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="240" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="240" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="210" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,213.8 102.1,191.3 142.3,178.7 182.4,173.7 222.6,160.9 262.7,198.8 302.9,141.0 343.0,107.3 383.1,121.0 423.3,103.7 463.4,91.6 503.6,80.6 543.7,73.4 583.9,70.1 624.0,69.3" class="s-red" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,216.2 102.1,224.0 142.3,220.5 182.4,197.0 222.6,203.5 262.7,193.3 302.9,178.3 343.0,190.3 383.1,180.7 423.3,205.1 463.4,183.3 503.6,191.8 543.7,179.5 583.9,176.8 624.0,177.0" class="s-red" stroke-width="2" fill="none"/>
+  <polyline points="62.0,206.4 102.1,158.5 142.3,159.4 182.4,166.2 222.6,105.0 262.7,120.3 302.9,131.7 343.0,99.4 383.1,109.5 423.3,81.0 463.4,73.0 503.6,63.6 543.7,53.8 583.9,51.2 624.0,51.5" class="s-ac" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,202.5 102.1,163.2 142.3,199.3 182.4,173.1 222.6,139.4 262.7,157.4 302.9,127.6 343.0,103.9 383.1,123.3 423.3,79.7 463.4,72.0 503.6,65.9 543.7,57.1 583.9,54.5 624.0,54.0" class="s-ac" stroke-width="2" fill="none"/>
+  <rect x="494.8" y="142" width="115.2" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="500.8" y1="154" x2="524.8" y2="154" class="s-red" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="530.8" y="158" class="s-tx" font-size="11">평범한 망-20</text>
+  <line x1="500.8" y1="172" x2="524.8" y2="172" class="s-red" stroke-width="2"/>
+  <text x="530.8" y="176" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="500.8" y1="190" x2="524.8" y2="190" class="s-ac" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="530.8" y="194" class="s-tx" font-size="11">ResNet-20</text>
+  <line x1="500.8" y1="208" x2="524.8" y2="208" class="s-ac" stroke-width="2"/>
+  <text x="530.8" y="212" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="262" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="119.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 119.0)">테스트 정확도 (%)</text>
+  </g>
+</svg>
+<figcaption>테스트 정확도. 학습 오차의 순서가 그대로 나타난다.</figcaption>
+</figure></li>
+<li><b>결과 읽기.</b>
+<ul>
+  <li><b>성능 저하 문제가 재현된다.</b> 평범한 망은 20층의 학습 오차가 29.8%인데 56층은 73.3%다. 파라미터가 세 배인 모델이 학습 데이터조차 맞히지 못하므로 과적합이 아니다.</li>
+  <li><b>지름길만 더하면 학습된다.</b> 같은 56층에 잔차 연결을 넣으면 학습 오차가 21.7%로 떨어지고 테스트 정확도가 27.9%에서 74.8%로 오른다. 늘어난 파라미터는 사영 지름길의 2,752개뿐이다.</li>
+  <li><b>20층에서도 이득이 있다.</b> 학습 오차 29.8% → 20.3%, 테스트 정확도 69.0% → 75.7%다.</li>
+  <li><b>그러나 56층이 20층보다 좋아지지는 않았다.</b> ResNet-56(74.8%)은 ResNet-20(75.7%)과 비슷하다. 잔차 연결은 깊이의 <b>손해</b>를 없앴을 뿐이고, 깊이의 <b>이득</b>을 보려면 그만큼의 데이터와 학습 시간이 필요하다. 원 논문은 5만 장으로 160에폭 넘게 학습해 테스트 오차를 20층 8.75%에서 56층 6.97%로 낮췄다. 여기서는 1만 장, 15에폭이라 큰 모델이 앞설 기회가 없었다.</li>
+</ul></li>
+<li><b>더 해 보기.</b> <code>N_TRAIN = 50000</code>, <code>EPOCHS = 30</code>으로 바꿔 두 ResNet의 순서가 뒤집히는지 확인하라. GPU가 필요하다.</li>
 </ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(bfloat16 혼합 정밀도)로 약 20분 걸렸다. 모델마다 시드 하나로 잰 값이므로 1%p 안팎의 차이는 순서를 말하기에 부족하다. 평범한 망-56과 나머지의 차이는 그보다 훨씬 크다.</p></div>
 </section>
