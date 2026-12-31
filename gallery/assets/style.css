@@ -1,68 +1,36 @@
-/* 이름표 — 약장 서랍에 붙은 약재 이름 쪽지. 한지에 먹으로 쓴다.
-   어두운 장에서 유일하게 빛을 받는 자리라 눈이 여기부터 간다. */
-.drawer__label {
-  position: absolute; left: calc(11px * var(--s)); top: calc(11px * var(--s));
-  bottom: calc(11px * var(--s));
-  width: calc(44px * var(--s));
-  background: #ddd6c6;
-  border: 1px solid #8f8778;
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: space-between;
-  padding: calc(9px * var(--s)) 0 calc(7px * var(--s));
-  z-index: 2;
-  transition: background-color .4s var(--ease);
-}
-.drawer__t {
-  writing-mode: vertical-rl;
-  font-family: var(--f-display);
-  font-size: calc(25px * var(--s));
-  line-height: 1;
-  letter-spacing: .06em;
-  color: #16120e;
-}
-.drawer__n {
-  font-family: var(--f-mono);
-  font-size: calc(9px * var(--s));
-  letter-spacing: .06em;
-  color: #6b6456;
-}
-
-/* style.css — 약장(藥欌). 네 면을 돌려 가며 보는 가상의 서랍장.
+/* style.css — 사방탁자(四方卓子). 축측 투상 선 그림.
  *
- * 규칙 (앞서 정한 것을 그대로 지킨다)
- *   · border-radius 전역 0. 둥근 것은 없다.
- *   · 그림자 없음. 깊이는 1px 괘선과 3D 면이 만든다.
- *   · 그라디언트는 면의 밝기 차이로만. 색은 섞지 않는다.
- *   · 설명문을 두지 않는다. 글자는 번호와 이름까지.
+ * 레퍼런스에서 가져온 것
+ *   arrova  흰 종이 · 검은 헤어라인 · 평행 투영 · 열린 선반에 물건이 놓인다
+ *   kaspar  거대한 제목 / 작은 글씨 한 종류 / 칼럼 괘선 / 파일명 라벨 / 아스키
  *
- * 색은 먹(墨)·한지·주칠(朱漆)에서 가져왔다.
+ * 지키는 것
+ *   · border-radius 전역 0.
+ *   · 그림자 없음. 깊이는 선과 겹침으로만.
+ *   · 설명문을 두지 않는다. 작은 글씨는 13px 한 종류뿐.
+ *
+ * 투시(perspective)를 쓰지 않는다. 평행 투영이라야 제도(製圖) 처럼 보인다.
  */
 
 :root {
-  --void:  #0a0908;   /* 방 */
-  --ink:   #2a241d;   /* 장의 몸 — 빛을 받는 나무 */
-  --wood:  #1d1813;   /* 서랍 앞널 — 몸보다 가라앉는다 */
-  --deep:  #0c0a08;   /* 서랍을 뺀 자리 */
-  --paper: #e8e3d7;   /* 한지 */
-  --dim:   #8a8478;
-  --faint: #4e4840;
-  --rule:  #2d2822;
-  --red:   #b8402a;   /* 주칠 */
+  --paper: #ffffff;
+  --ink:   #0e0e0d;
+  --rule:  #dcdcd8;        /* 칼럼 괘선 */
+  --ghost: #ededea;        /* 아스키 바탕 */
+  --mute:  #8e8e88;
+  --red:   #b8402a;        /* 주칠 */
 
   --f-display: 'Gowun Batang', serif;
-  --f-body: 'Gowun Batang', serif;
   --f-mono: 'Azeret Mono', 'IBM Plex Sans KR', ui-monospace, monospace;
 
-  --s: 1;                                   /* 자바스크립트가 화면에 맞춰 넣는다 */
-  --W: calc(620px * var(--s));
-  --H: calc(770px * var(--s));
-  --D: calc(300px * var(--s));
-  --frame: calc(30px * var(--s));           /* 장 테두리 */
-  --gap: calc(13px * var(--s));             /* 서랍 사이 */
-  --DD: calc(118px * var(--s));             /* 서랍 깊이 */
+  --s: 1;
+  --W: calc(840px * var(--s));     /* 선반 폭 */
+  --H: calc(600px * var(--s));     /* 선반 높이 */
+  --D: calc(230px * var(--s));     /* 선반 깊이 */
 
-  --turn: 0deg;
+  --turn: -32deg;
   --ease: cubic-bezier(.16, 1, .3, 1);
+  --cols: 5;
 }
 
 *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
@@ -70,352 +38,184 @@
 html, body { height: 100%; }
 body {
   margin: 0;
-  background: var(--void);
-  color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
   font-family: var(--f-mono);
   font-size: 13px;
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
 }
-
-/* 필름 그레인 */
-body::after {
-  content: '';
-  position: fixed; inset: 0; z-index: 9000;
-  pointer-events: none; opacity: .045; mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
 a { color: inherit; text-decoration: none; }
 ::selection { background: var(--red); color: var(--paper); }
 
-.nojs { position: fixed; inset: auto 0 40px; text-align: center; color: var(--dim); }
+/* ── 칼럼 괘선 ─────────────────────────────────────────────────── */
+.rules {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image: linear-gradient(to right, var(--rule) 0 1px, transparent 1px);
+  background-size: calc(100% / var(--cols)) 100%;
+}
 
-/* ── 방과 무대 ─────────────────────────────────────────────────── */
+/* ── 아스키 바탕 ───────────────────────────────────────────────── */
+.ascii {
+  position: fixed; inset: 0; z-index: 0; margin: 0;
+  pointer-events: none; user-select: none;
+  font-family: var(--f-mono);
+  font-size: 11px; line-height: 1.02;
+  letter-spacing: .04em;
+  color: #f0f0ee;
+  white-space: pre;
+  overflow: hidden;
+}
+
+/* ── 방과 선반 ─────────────────────────────────────────────────── */
 .room {
-  position: fixed; inset: 0;
+  position: fixed; inset: 0; z-index: 1;
   display: grid; place-items: center;
-  perspective: calc(2200px * var(--s));
-  perspective-origin: 50% 46%;
-  cursor: grab;
-  touch-action: none;
+  cursor: grab; touch-action: none;
 }
 .room.is-drag { cursor: grabbing; }
 
-/* 바닥에 깔리는 옅은 빛 — 장이 공중에 뜨지 않게 잡아 준다 */
-.room::before {
-  content: '';
-  position: absolute; left: 50%; top: 50%;
-  width: calc(var(--W) * 2.1); height: calc(var(--W) * 2.1);
-  transform: translate(-50%, -50%) translateY(calc(var(--H) * .52)) rotateX(84deg);
-  background: radial-gradient(ellipse at center, rgba(232,227,215,.055), transparent 62%);
+/* perspective 를 주지 않는다 — 평행 투영 */
+.stage { pointer-events: none; transform-style: preserve-3d; transform: translateY(-3.5vh) rotateX(-24deg); }
+/* .rack 자신도 하나의 평면이다. 판을 z축 뒤쪽에 놓으면 이 평면이 앞에 있어
+   포인터를 먼저 먹는다. 뼈대는 전부 통과시키고 판만 받는다. */
+.rack {
   pointer-events: none;
-}
-
-/* 장을 늘 조금 비껴 세운다. 정면으로 마주 보면 깊이가 하나도 안 보인다. */
-.stage { transform-style: preserve-3d; transform: rotateX(-9deg) rotateY(-17deg); }
-
-.cabinet {
   position: relative;
   width: var(--W); height: var(--H);
   transform-style: preserve-3d;
   transform: rotateY(var(--turn));
 }
 
-/* ── 여섯 면 ───────────────────────────────────────────────────── */
-/* 3D 공간에서는 요소마다 뒷면이 그대로 보인다. 끄지 않으면 반대편 면의
-   글자가 뒤집혀 비친다. */
-.room * { backface-visibility: hidden; }
-
-/* CSS 3D 는 진짜 깊이 버퍼가 아니라 평면을 화가 알고리즘으로 정렬한다.
-   중첩된 preserve-3d 안의 요소는 순서가 어긋나 반대편 면을 뚫고 보인다.
-   그래서 '지금 보이는 쪽' 의 내용만 그린다. */
-.drawers, .ledger { visibility: hidden; }
-.room[data-front='1'] .drawers { visibility: visible; }
-.room[data-back='1'] .ledger { visibility: visible; }
-
-/* 서랍의 옆벽·윗벽은 당겼을 때만 필요하다. 늘 그리면 뒷면으로 새어 나간다. */
-.drawer__wall, .drawer__lip { visibility: hidden; }
-.drawer.is-open .drawer__wall, .drawer.is-open .drawer__lip { visibility: visible; }
-
-.face {
-  position: absolute; left: 50%; top: 50%;
-  transform-style: preserve-3d;
-  background: var(--ink);
-  border: 1px solid #0c0a08;
-}
-.face--front  { width: var(--W); height: var(--H);
-  transform: translate(-50%, -50%) translateZ(calc(var(--D) / 2)); }
-.face--back   { width: var(--W); height: var(--H);
-  transform: translate(-50%, -50%) rotateY(180deg) translateZ(calc(var(--D) / 2)); }
-.face--right  { width: var(--D); height: var(--H);
-  transform: translate(-50%, -50%) rotateY(90deg) translateZ(calc(var(--W) / 2)); }
-.face--left   { width: var(--D); height: var(--H);
-  transform: translate(-50%, -50%) rotateY(-90deg) translateZ(calc(var(--W) / 2)); }
-.face--top    { width: var(--W); height: var(--D); background: #3a3228;
-  transform: translate(-50%, -50%) rotateX(90deg) translateZ(calc(var(--H) / 2)); }
-.face--bottom { width: var(--W); height: var(--D); background: #0d0b09;
-  transform: translate(-50%, -50%) rotateX(-90deg) translateZ(calc(var(--H) / 2)); }
-
-/* 빛은 오른쪽 위에서 온다 */
-.face--front  { background: #241f19; }
-.face--right  { background: #2e2821; }
-.face--back   { background: #1f1a15; }
-.face--left   { background: #16120f; }
-
-/* 사방탁자 같은 모서리 기둥 */
-.face--front::before, .face--back::before {
-  content: '';
-  position: absolute; inset: calc(var(--frame) * .5);
-  border: 1px solid var(--rule);
+/* 선반널 — 테두리만 있는 수평면.
+   바탕이 투명해도 포인터는 가로챈다. 꺼 두지 않으면 판에 호버가 닿지 않는다. */
+.shelf {
   pointer-events: none;
+  position: absolute; left: 50%; top: 50%;
+  width: var(--W); height: var(--D);
+  border: 1px solid var(--ink);
+  background: transparent;
+  transform: translate(-50%, -50%) translateY(var(--y)) rotateX(90deg);
 }
 
-/* ── 서랍 ──────────────────────────────────────────────────────── */
-.drawers {
-  position: absolute; inset: var(--frame);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-auto-rows: 1fr;
-  gap: var(--gap);
-  transform-style: preserve-3d;
+/* 기둥 — 가는 세로 선 */
+.post {
+  pointer-events: none;
+  position: absolute; left: 50%; top: 50%;
+  width: 1.5px; height: var(--H);
+  background: var(--ink);
+  transform: translate(-50%, -50%) translate3d(var(--x), 0px, var(--z));
 }
 
-.slot {                                     /* 서랍이 들어앉는 구멍 */
-  position: relative;
-  background: var(--deep);
-  border: 1px solid #000;
-  transform-style: preserve-3d;
+.rail {
+  pointer-events: none;
+  position: absolute; left: 50%; top: 50%;
+  width: var(--W); height: 1.5px;
+  background: var(--ink);
+  transform: translate(-50%, -50%) translate3d(0px, var(--y), var(--z));
 }
 
-.drawer {
-  position: absolute; inset: 0;
-  transform-style: preserve-3d;
-  transform: translateZ(var(--out, 0px));
-  transition: transform .62s var(--ease);
+/* ── 작업 — 선반 위에 선 판 ────────────────────────────────────── */
+.piece {
+  pointer-events: auto;
+  position: absolute; left: 50%; top: 50%;
+  width: var(--pw); height: var(--ph);
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  transform:
+    translate(-50%, -50%)
+    translate3d(var(--x), var(--y), calc(var(--z) + var(--out, 0px)))
+    rotateX(-4deg);
+  transition: transform .6s var(--ease);
   display: block;
-  color: inherit;
 }
+.piece canvas { display: block; width: 100%; height: 100%; }
 
-.drawer__box {                              /* 앞널 */
-  position: absolute; inset: 0;
-  background: var(--wood);
-  border: 1px solid var(--rule);
-  overflow: hidden;
-}
-.drawer__box canvas {
-  position: absolute;
-  left: calc(66px * var(--s)); top: 0; right: 0; bottom: 0;
-  display: block; width: auto; height: 100%;
-  opacity: .46;
-  transition: opacity .5s var(--ease);
-}
-
-/* 백동 손잡이 — 네모 판에 가는 홈 */
-.drawer__plate {
-  position: absolute; left: calc(50% + 33px * var(--s)); bottom: calc(13px * var(--s));
-  z-index: 2;
-  width: calc(44px * var(--s)); height: calc(13px * var(--s));
-  transform: translateX(-50%);
-  border: 1px solid var(--faint);
-  background: rgba(232,227,215,.05);
-  transition: border-color .4s var(--ease), background-color .4s var(--ease);
-}
-.drawer__plate::after {
-  content: ''; position: absolute; left: 50%; top: 50%;
-  width: calc(18px * var(--s)); height: 1px;
-  transform: translate(-50%, -50%);
-  background: var(--faint);
-}
-
-/* 번호패 — 왼쪽 위에 붙은 작은 쪽지 */
-.drawer__no {
-  position: absolute; left: calc(10px * var(--s)); top: calc(9px * var(--s));
-  font-size: calc(10px * var(--s));
-  letter-spacing: .08em;
-  color: var(--dim);
-}
-
-/* 이름은 서랍을 당겼을 때만 나온다 */
-.drawer__name {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  padding: calc(9px * var(--s)) calc(11px * var(--s)) calc(10px * var(--s));
-  font-family: var(--f-display);
-  font-size: calc(26px * var(--s));
-  line-height: 1;
-  color: var(--paper);
-  background: rgba(10,9,8,.82);
-  border-top: 1px solid var(--rule);
-  opacity: 0;
-  transform: translateY(100%);
-  transition: opacity .4s var(--ease), transform .55s var(--ease);
-}
-
-/* 서랍의 옆벽·윗벽 — 당겼을 때 깊이를 만든다 */
-.drawer__wall {
-  position: absolute; top: 0; height: 100%;
-  width: var(--DD);
-  background: #15120f;
-  border-top: 1px solid #332c24;
-  border-bottom: 1px solid #0c0a08;
-}
-.drawer__wall--l { background: #1a1612; }
-.drawer__wall--r { background: #2a231b; }   /* 빛을 받는 쪽 — 당겨진 게 여기서 읽힌다 */
-.drawer__wall--l { left: 0;  transform-origin: 0 50%;   transform: rotateY(90deg); }
-.drawer__wall--r { right: 0; transform-origin: 100% 50%; transform: rotateY(-90deg); }
-.drawer__lip {                            /* 서랍 윗면 — 위에서 보므로 가장 밝다 */
-  position: absolute; left: 0; top: 0;
-  width: 100%; height: var(--DD);
-  background: #352d24;
-  border-bottom: 1px solid #0c0a08;
-  /* 장 안쪽(-Z)으로 눕힌다. +90 으로 돌리면 닫힌 서랍 위로 튀어나온다. */
-  transform-origin: 50% 0;
-  transform: rotateX(-90deg);
-}
-
-/* 열림 */
-.drawer.is-open { --out: var(--DD); }
-.drawer.is-open .drawer__box canvas { opacity: 1; }
-.drawer.is-open .drawer__box { border-color: var(--faint); }
-.drawer.is-open .drawer__label { background: #efe9db; }
-.drawer.is-open .drawer__plate { border-color: var(--red); background: rgba(184,64,42,.18); }
-.drawer.is-open .drawer__plate::after { background: var(--red); }
-
-.drawer:focus-visible { outline: none; }
-.drawer:focus-visible .drawer__box { border-color: var(--red); }
-
-/* 준비 중인 서랍 — 당겨도 조금만 나온다 */
-.slot--wip .drawer.is-open { --out: calc(var(--DD) * .3); }
-.slot--wip .drawer__box canvas { opacity: .22; }
-.slot--wip .drawer.is-open .drawer__box canvas { opacity: .32; }
-.slot--wip .drawer__box::after {
-  content: ''; position: absolute; inset: 0;
-  background-image: repeating-linear-gradient(-45deg,
-    transparent 0 9px, rgba(10,9,8,.42) 9px 10px);
-}
-/* 준비 중 — 이름표가 바래 있다 */
-.slot--wip .drawer__label { background: #6e6659; border-color: #4a443a; }
-.slot--wip .drawer__t { color: #2a251f; }
-.slot--wip .drawer__n { color: #413c33; }
-.slot--wip .drawer.is-open .drawer__label { background: #7b7366; }
-.slot--wip .drawer.is-open .drawer__plate { border-color: var(--faint); background: none; }
-.slot--wip .drawer.is-open .drawer__plate::after { background: var(--faint); }
-
-/* ── 옆면 — 세로쓰기 ───────────────────────────────────────────── */
-.side {
-  position: absolute; inset: var(--frame);
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: space-between;
-  border: 1px solid var(--rule);
-  padding: calc(24px * var(--s)) 0;
-}
-.side__title {
+/* 판 옆에 세로로 선 이름 쪽지 */
+.piece__tag {
+  position: absolute; left: calc(-20px * var(--s)); bottom: 0;
   writing-mode: vertical-rl;
-  margin: 0;
-  font-family: var(--f-display);
-  font-weight: 400;
-  font-size: calc(38px * var(--s));
-  line-height: 1.18;
-  letter-spacing: .04em;
-  color: var(--paper);
-}
-/* 낙관(落款) — 주칠 도장. 어두운 장에 찍힌 붉은 한 점. */
-.side__seal {
-  width: calc(40px * var(--s)); height: calc(40px * var(--s));
-  background: var(--red);
-  display: grid; place-items: center;
-  font-family: var(--f-display);
-  font-size: calc(23px * var(--s));
-  line-height: 1;
-  color: #efe9db;
-}
-
-.side--rec { justify-content: center; gap: calc(26px * var(--s)); }
-.side__rec {
-  writing-mode: vertical-rl;
-  margin: 0;
   font-family: var(--f-display);
   font-size: calc(17px * var(--s));
-  letter-spacing: .12em;
-  line-height: 2.0;
-  color: var(--dim);
-  max-height: 86%;
-  word-break: keep-all;          /* '레이아웃' 이 '레' / '이아웃' 으로 갈라지지 않게 */
-  overflow-wrap: normal;
-  border-right: 1px solid var(--rule);
-  padding-right: calc(18px * var(--s));
-}
-.side__year {
-  writing-mode: vertical-rl;
-  font-family: var(--f-mono);
-  font-size: calc(12px * var(--s));
-  letter-spacing: .3em;
-  color: var(--faint);
-}
-
-/* ── 뒷면 — 목록 ───────────────────────────────────────────────── */
-.ledger {
-  position: absolute; inset: var(--frame);
-  display: flex; flex-direction: column;
-  justify-content: stretch;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-}
-.row {
-  flex: 1 1 0;
-  display: grid;
-  grid-template-columns: calc(40px * var(--s)) 1fr calc(22px * var(--s));
-  align-items: center;
-  gap: calc(14px * var(--s));
-  padding: 0 calc(18px * var(--s));
-  border-bottom: 1px solid var(--rule);
-  color: var(--dim);
-  transition: color .3s var(--ease), background-color .3s var(--ease);
-}
-.row:last-child { border-bottom: 0; }
-.row__no { font-size: calc(11px * var(--s)); letter-spacing: .08em; color: var(--faint); }
-.row__name {
-  font-family: var(--f-display);
-  font-size: calc(26px * var(--s));
   line-height: 1;
-  color: var(--paper);
-  transition: transform .4s var(--ease);
+  padding: calc(6px * var(--s)) calc(2px * var(--s));
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  color: var(--ink);
 }
-.row__go { justify-self: end; font-size: calc(12px * var(--s)); color: var(--faint);
-  transition: transform .4s var(--ease), color .3s var(--ease); }
-.row:hover { background: rgba(232,227,215,.035); }
-.row:hover .row__name { transform: translateX(calc(9px * var(--s))); }
-.row:hover .row__no { color: var(--red); }
-.row:hover .row__go { transform: translate(3px, -3px); color: var(--red); }
-.row--wip .row__name { color: var(--faint); }
-.row--wip:hover .row__name { transform: none; }
-.row--wip:hover .row__go { transform: none; color: var(--faint); }
-.row:focus-visible { outline: 1px solid var(--red); outline-offset: -1px; }
 
-/* ── 눈금 — 어느 면인지 ────────────────────────────────────────── */
-.dial {
-  position: fixed; left: 50%; bottom: 26px;
-  transform: translateX(-50%);
-  display: flex; gap: 9px;
-  z-index: 50;
+.piece.is-out { --out: calc(90px * var(--s)); }
+.piece.is-out .piece__tag { background: var(--red); color: var(--paper); border-color: var(--red); }
+.piece--wip { opacity: .58; }
+.piece--wip.is-out { --out: calc(26px * var(--s)); }
+.piece:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+
+/* ── 글자 ──────────────────────────────────────────────────────── */
+.top {
+  pointer-events: none;
+  position: fixed; left: 0; right: 0; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 14px;
+  padding: 15px calc(100% / var(--cols) * .12 + 14px);
 }
-.dial button {
-  appearance: none; border: 0; padding: 10px 0; background: none; cursor: pointer;
-  width: 30px;
+.mark { letter-spacing: .02em; }
+.seal {
+  margin-left: auto;
+  width: 26px; height: 26px;
+  background: var(--red); color: var(--paper);
+  display: grid; place-items: center;
+  font-family: var(--f-display); font-size: 15px; line-height: 1;
 }
-.dial button::after {
-  content: ''; display: block; height: 2px;
-  background: var(--faint);
-  transition: background-color .4s var(--ease), transform .4s var(--ease);
+
+/* 거대한 제목 — 선반과 겹친다 */
+.shout {
+  position: fixed; left: 0; bottom: 0; z-index: 9;
+  margin: 0;
+  padding: 0 0 clamp(16px, 3.2vh, 40px) 16px;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: clamp(2rem, 6.6vw, 6.8rem);
+  line-height: 1.02;
+  letter-spacing: -.015em;
+  pointer-events: none;
 }
-.dial button:hover::after { background: var(--dim); }
-.dial button[aria-current='true']::after { background: var(--red); transform: scaleY(2.5); }
-.dial button:focus-visible { outline: 1px solid var(--red); outline-offset: 2px; }
+.shout span { display: block; }
+
+/* 목록 — 파일명으로 */
+.index {
+  position: fixed; right: 16px; top: 50%; z-index: 10;
+  transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: 3px;
+  text-align: right;
+}
+.index a, .index span {
+  color: var(--mute);
+  transition: color .25s var(--ease);
+}
+.index a:hover, .index a.is-on, .index span.is-on { color: var(--ink); }
+.index a::before, .index span::before { content: ''; }
+.index .on { color: var(--red); }
+
+/* 지금 가리키는 작업 */
+.readout {
+  position: fixed; left: 16px; top: 46px; z-index: 10;
+  margin: 0; color: var(--red);
+  min-height: 1.4em;
+}
+
+.nojs { position: fixed; inset: auto 0 20px; text-align: center; color: var(--mute); }
+
+/* ── 좁은 화면 ─────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  :root { --cols: 3; }
+  .index { top: auto; bottom: 12px; right: 12px; transform: none; gap: 2px; }
+  .shout { font-size: clamp(1.9rem, 9.4vw, 3.4rem); padding: 0 0 164px 12px; }
+  .top { padding-inline: 12px; }
+  .readout { top: 40px; left: 12px; }
+  .stage { transform: translateY(-5vh) rotateX(-24deg); }
+}
 
 /* ── 모션 최소화 ───────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .drawer, .drawer__box canvas, .drawer__name, .row__name, .row__go, .dial button::after {
-    transition-duration: .01ms !important;
-  }
+  .piece, .index a { transition-duration: .01ms !important; }
 }

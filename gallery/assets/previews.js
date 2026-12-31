@@ -12,10 +12,18 @@
 (function () {
   'use strict';
 
-  var INK = '#e6e2d8';   // 종이색 — 선과 점
-  var DIM = '#55514a';   // 가라앉은 선
-  var SIG = '#c33c1e';   // 단 하나의 강조색
-  var BG = '#141311';    // 카드 바탕
+  /* 팔레트. 흰 바탕에도 어두운 바탕에도 같은 스케치를 쓰려고 밖에서 바꾼다. */
+  var INK = '#111111';   // 먹 — 선과 점
+  var DIM = '#9a9a96';   // 가라앉은 선
+  var SIG = '#b8402a';   // 단 하나의 강조색 (주칠)
+  var BG = '#ffffff';    // 바탕
+
+  function palette(p) {
+    if (p.ink) INK = p.ink;
+    if (p.dim) DIM = p.dim;
+    if (p.sig) SIG = p.sig;
+    if (p.bg) BG = p.bg;
+  }
 
   function clear(ctx, w, h) {
     ctx.fillStyle = BG;
@@ -304,5 +312,6 @@
   });
 
   window.PREVIEWS = PREVIEWS;
-  window.PreviewRunner = { mount: mount, track: track, kick: kick, keys: Object.keys(PREVIEWS) };
+  window.PreviewRunner = { mount: mount, track: track, kick: kick,
+                           palette: palette, keys: Object.keys(PREVIEWS) };
 })();

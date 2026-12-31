@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>인터랙티브 웹 디자인 모음</title>
 <meta name="description" content="인터랙티브 웹 디자인 작업 모음.">
-<meta name="color-scheme" content="dark">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2312100e'/%3E%3Crect x='9' y='9' width='46' height='46' fill='none' stroke='%23e8e3d7' stroke-width='2.5'/%3E%3Crect x='9' y='32' width='46' height='2.5' fill='%23e8e3d7'/%3E%3Crect x='28' y='18' width='8' height='3' fill='%23b8402a'/%3E%3Crect x='28' y='42' width='8' height='3' fill='%23b8402a'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23fff'/%3E%3Cg stroke='%23000' stroke-width='2' fill='none'%3E%3Cpath d='M12 16h40M12 32h40M12 48h40M16 10v46M48 10v46'/%3E%3C/g%3E%3Crect x='26' y='20' width='12' height='9' fill='%23b8402a'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400&family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@300;400&display=swap" rel="stylesheet">
@@ -14,56 +14,40 @@
 </head>
 <body>
 
-<!-- 약장 — 네 면을 돌려 가며 본다. 앞은 서랍, 뒤는 목록, 옆은 제목과 기록. -->
+<!-- 칼럼 괘선 — 제도지의 눈금 -->
+<div class="rules" id="rules" aria-hidden="true"></div>
+
+<!-- 아스키 바탕 -->
+<pre class="ascii" id="ascii" aria-hidden="true"></pre>
+
+<!-- 사방탁자 — 축측 투상 선 그림. 스크롤·끌기로 돈다. -->
 <div class="room" id="room">
   <div class="stage" id="stage">
-    <div class="cabinet" id="cabinet">
-
-      <!-- 앞 — 서랍 -->
-      <div class="face face--front" data-face="0">
-        <div class="drawers" id="drawers"></div>
-      </div>
-
-      <!-- 오른 옆 — 제목 (세로쓰기) -->
-      <div class="face face--right" data-face="1">
-        <div class="side">
-          <h1 class="side__title">인터랙티브 웹 디자인 모음</h1>
-          <span class="side__seal">화</span>
-        </div>
-      </div>
-
-      <!-- 뒤 — 목록 -->
-      <div class="face face--back" data-face="2">
-        <div class="ledger" id="ledger"></div>
-      </div>
-
-      <!-- 왼 옆 — 기록 -->
-      <div class="face face--left" data-face="3">
-        <div class="side side--rec">
-          <p class="side__rec" id="rec"></p>
-          <span class="side__year" id="cnt"></span>
-          <span class="side__year">2026</span>
-        </div>
-      </div>
-
-      <div class="face face--top"></div>
-      <div class="face face--bottom"></div>
-    </div>
+    <div class="rack" id="rack"></div>
   </div>
-
-  <!-- 어느 면인지 알려주는 눈금 넷. 글자는 쓰지 않는다. -->
-  <nav class="dial" id="dial" aria-label="면 전환">
-    <button type="button" data-turn="0" aria-label="서랍"></button>
-    <button type="button" data-turn="1" aria-label="제목"></button>
-    <button type="button" data-turn="2" aria-label="목록"></button>
-    <button type="button" data-turn="3" aria-label="기록"></button>
-  </nav>
 </div>
+
+<header class="top">
+  <span class="mark">인터랙티브 웹 디자인 모음</span>
+  <span class="seal">화</span>
+</header>
+
+<!-- 거대한 제목 — 선반과 겹친다 -->
+<h1 class="shout">
+  <span>브라우저에서만</span>
+  <span>가능한 것들.</span>
+</h1>
+
+<!-- 목록 — 파일명으로 -->
+<nav class="index" id="index" aria-label="작업 목록"></nav>
+
+<!-- 읽히는 줄 — 지금 가리키는 작업 -->
+<p class="readout" id="readout"></p>
 
 <noscript><p class="nojs">자바스크립트가 필요하다.</p></noscript>
 
 <script src="assets/works.js"></script>
 <script src="assets/previews.js"></script>
-<script src="assets/cabinet.js"></script>
+<script src="assets/rack.js"></script>
 </body>
 </html>
