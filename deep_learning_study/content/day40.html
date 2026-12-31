@@ -1,0 +1,209 @@
+<ul class="goals">
+  <li>시퀀스 과제를 다대일(분류), 다대다(태깅·언어 모델), 시퀀스-투-시퀀스로 구분하고 RNN의 출력을 과제에 맞게 쓸 수 있다.</li>
+  <li>언어 모델을 연쇄법칙으로 정의하고, n-gram 모델과 신경망 언어 모델의 차이를 설명할 수 있다.</li>
+  <li>퍼플렉서티를 계산하고 그 의미를 해석할 수 있다.</li>
+  <li>탐욕적 디코딩, 온도, top-k, top-p 샘플링의 동작과 장단점을 설명할 수 있다.</li>
+  <li>음절 단위 LSTM 언어 모델을 학습해 리뷰를 생성하고, 조건부 언어 모델로 감성을 분류할 수 있다.</li>
+</ul>
+
+<h2 data-min="10" data-kind="concept">시퀀스 과제의 세 형태</h2>
+<p>RNN은 시점마다 은닉 상태를 내므로, 그중 무엇을 어떻게 쓰느냐에 따라 여러 과제에 맞출 수 있다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 226" width="640" role="img" aria-label="다대일, 다대다, 시퀀스-투-시퀀스 과제의 구조">
+  <g font-size="12">
+  <text x="108" y="20" text-anchor="middle" class="s-tx" font-weight="600" font-size="12">다대일: 감성 분류</text>
+  <path d="M54 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="54,135 50,142 58,142" class="s-txm"/>
+  <rect x="37" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="37" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="54" y="186" text-anchor="middle" class="s-tx" font-size="11.5">정말</text>
+  <path d="M108 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="108,135 104,142 112,142" class="s-txm"/>
+  <rect x="91" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="91" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="108" y="186" text-anchor="middle" class="s-tx" font-size="11.5">재밌</text>
+  <path d="M71 122 H84" class="s-mu" stroke-width="1.2"/><polygon points="91,122 84,118 84,126" class="s-txm"/>
+  <path d="M162 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="162,135 158,142 166,142" class="s-txm"/>
+  <rect x="145" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="145" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="162" y="186" text-anchor="middle" class="s-tx" font-size="11.5">다</text>
+  <path d="M125 122 H138" class="s-mu" stroke-width="1.2"/><polygon points="145,122 138,118 138,126" class="s-txm"/>
+  <path d="M162 109 V76" class="s-mu" stroke-width="1.2"/><polygon points="162,69 158,76 166,76" class="s-txm"/>
+  <rect x="136" y="47" width="52" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="162" y="62" text-anchor="middle" class="s-tx" font-size="11.5">긍정</text>
+  <text x="320" y="20" text-anchor="middle" class="s-tx" font-weight="600" font-size="12">다대다: 언어 모델</text>
+  <path d="M266 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="266,135 262,142 270,142" class="s-txm"/>
+  <rect x="249" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="249" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="266" y="186" text-anchor="middle" class="s-tx" font-size="11.5">&lt;s&gt;</text>
+  <path d="M266 109 V76" class="s-mu" stroke-width="1.2"/><polygon points="266,69 262,76 270,76" class="s-txm"/>
+  <rect x="249" y="47" width="34" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="266" y="62" text-anchor="middle" class="s-tx" font-size="11.5">재</text>
+  <path d="M320 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="320,135 316,142 324,142" class="s-txm"/>
+  <rect x="303" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="303" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="320" y="186" text-anchor="middle" class="s-tx" font-size="11.5">재</text>
+  <path d="M283 122 H296" class="s-mu" stroke-width="1.2"/><polygon points="303,122 296,118 296,126" class="s-txm"/>
+  <path d="M320 109 V76" class="s-mu" stroke-width="1.2"/><polygon points="320,69 316,76 324,76" class="s-txm"/>
+  <rect x="303" y="47" width="34" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="320" y="62" text-anchor="middle" class="s-tx" font-size="11.5">밌</text>
+  <path d="M374 171 V142" class="s-mu" stroke-width="1.2"/><polygon points="374,135 370,142 378,142" class="s-txm"/>
+  <rect x="357" y="109" width="34" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <rect x="357" y="171" width="34" height="22" rx="4" class="s-f" stroke-width="1"/><text x="374" y="186" text-anchor="middle" class="s-tx" font-size="11.5">밌</text>
+  <path d="M337 122 H350" class="s-mu" stroke-width="1.2"/><polygon points="357,122 350,118 350,126" class="s-txm"/>
+  <path d="M374 109 V76" class="s-mu" stroke-width="1.2"/><polygon points="374,69 370,76 378,76" class="s-txm"/>
+  <rect x="357" y="47" width="34" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="374" y="62" text-anchor="middle" class="s-tx" font-size="11.5">다</text>
+  <text x="532" y="20" text-anchor="middle" class="s-tx" font-weight="600" font-size="12">시퀀스-투-시퀀스: 날짜 변환</text>
+  <path d="M452 171 V154" class="s-mu" stroke-width="1.2"/><polygon points="452,147 448,154 456,154" class="s-txm"/>
+  <rect x="438" y="121" width="28" height="26" rx="5" class="s-f2" stroke-width="1.2"/>
+  <rect x="437" y="171" width="30" height="22" rx="4" class="s-f" stroke-width="1"/><text x="452" y="186" text-anchor="middle" class="s-tx" font-size="11.5">3월</text>
+  <path d="M498 171 V154" class="s-mu" stroke-width="1.2"/><polygon points="498,147 494,154 502,154" class="s-txm"/>
+  <rect x="484" y="121" width="28" height="26" rx="5" class="s-f2" stroke-width="1.2"/>
+  <rect x="483" y="171" width="30" height="22" rx="4" class="s-f" stroke-width="1"/><text x="498" y="186" text-anchor="middle" class="s-tx" font-size="11.5">5일</text>
+  <path d="M466 134 H477" class="s-mu" stroke-width="1.2"/><polygon points="484,134 477,130 477,138" class="s-txm"/>
+  <path d="M512 134 H522 V86 H523" class="s-ac" stroke-width="1.6" fill="none"/><polygon points="530,86 523,82 523,90" class="s-txa"/>
+  <rect x="530" y="73" width="28" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <path d="M544 73 V64" class="s-mu" stroke-width="1.2"/><polygon points="544,57 540,64 548,64" class="s-txm"/>
+  <rect x="529" y="35" width="30" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="544" y="50" text-anchor="middle" class="s-tx" font-size="11.5">03</text>
+  <rect x="568" y="73" width="28" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <path d="M582 73 V64" class="s-mu" stroke-width="1.2"/><polygon points="582,57 578,64 586,64" class="s-txm"/>
+  <rect x="567" y="35" width="30" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="582" y="50" text-anchor="middle" class="s-tx" font-size="11.5">-</text>
+  <path d="M558 86 H561" class="s-mu" stroke-width="1.2"/><polygon points="568,86 561,82 561,90" class="s-txm"/>
+  <rect x="606" y="73" width="28" height="26" rx="5" class="s-acs" stroke-width="1.2"/>
+  <path d="M620 73 V64" class="s-mu" stroke-width="1.2"/><polygon points="620,57 616,64 624,64" class="s-txm"/>
+  <rect x="605" y="35" width="30" height="22" rx="4" class="s-acs" stroke-width="1"/><text x="620" y="50" text-anchor="middle" class="s-tx" font-size="11.5">05</text>
+  <path d="M596 86 H599" class="s-mu" stroke-width="1.2"/><polygon points="606,86 599,82 599,90" class="s-txm"/>
+  <text x="475" y="112" text-anchor="middle" class="s-txm" font-size="11">인코더</text>
+  <text x="582" y="116" text-anchor="middle" class="s-txm" font-size="11">디코더</text>
+  <text x="320" y="216" text-anchor="middle" class="s-txm" font-size="11">아래: 입력 토큰, 가운데: RNN 셀(같은 가중치), 위: 출력</text>
+  </g>
+</svg>
+<figcaption>RNN으로 푸는 시퀀스 과제의 세 형태. 다대일은 마지막(또는 풀링한) 상태 하나로, 다대다는 시점마다 출력을 내고, 시퀀스-투-시퀀스는 인코더가 입력을 다 읽은 뒤 디코더가 새 시퀀스를 만든다.</figcaption>
+</figure>
+<ul>
+  <li><b>다대일.</b> 시퀀스 전체를 읽고 하나를 낸다. 리뷰의 감성 분류, 스팸 판별. 마지막 은닉 상태나 모든 시점의 풀링을 분류기에 넣는다.</li>
+  <li><b>다대다(정렬됨).</b> 입력의 시점마다 출력을 하나씩 낸다. 품사 태깅, 개체명 인식, 그리고 다음 토큰을 예측하는 언어 모델.</li>
+  <li><b>시퀀스-투-시퀀스.</b> 입력을 다 읽은 뒤 길이가 다른 출력 시퀀스를 만든다. 번역, 요약, 41일차의 날짜 변환.</li>
+</ul>
+
+<h2 data-min="20" data-kind="concept">RNN으로 텍스트 분류하기</h2>
+<p>텍스트에 담긴 긍정·부정 같은 감정을 분류하는 과제를 <dfn data-t="sentiment">감성 분석</dfn>이라 한다. 다대일 분류기의 구조는 단순하다.</p>
+<div class="flow"><div>토큰 ID<br>(배치, 길이)</div><div>임베딩<br>(배치, 길이, d)</div><div class="hl">RNN<br>(배치, 길이, H)</div><div>요약<br>(배치, H)</div><div>선형층 + 시그모이드<br>긍정 확률</div></div>
+<p>RNN 출력을 벡터 하나로 요약하는 방법은 세 가지가 흔하다.</p>
+<table>
+  <thead><tr><th>방법</th><th>계산</th><th>특징</th></tr></thead>
+  <tbody>
+    <tr><td>마지막 상태</td><td>실제 마지막 토큰 위치의 $h_t$</td><td>단순하다. 긴 리뷰에서는 앞부분의 정보가 약해진다. 패딩 위치를 쓰지 않도록 주의한다.</td></tr>
+    <tr><td>평균 풀링</td><td>$\sum_t m_t h_t / \sum_t m_t$</td><td>모든 시점을 고르게 반영한다. 마스크 $m_t$로 패딩을 뺀다(38일차).</td></tr>
+    <tr><td>최대 풀링</td><td>차원마다 $\max_t h_t$</td><td>"최악" 같은 강한 단서가 어디에 있든 잡아낸다. 패딩 위치는 아주 작은 값으로 가린다.</td></tr>
+  </tbody>
+</table>
+<p>양방향 RNN(37일차)을 쓰면 각 시점의 상태가 앞뒤 맥락을 모두 담으므로 분류 성능이 대체로 오른다. 42일차의 주간 프로젝트에서 이 구조로 NSMC 20만 리뷰를 분류하고, 단어 빈도만 쓰는 TF-IDF 기준선과 비교한다.</p>
+
+<h2 data-min="25" data-kind="concept">언어 모델</h2>
+<p>토큰 시퀀스의 확률을 계산하는 모델을 <dfn data-t="language-model">언어 모델</dfn>이라 한다. 확률의 연쇄법칙으로 시퀀스의 확률을 "앞의 토큰들이 주어졌을 때 다음 토큰의 확률"들의 곱으로 쓴다.</p>
+<p>$$p(x_1, x_2, \dots, x_T) = \prod_{t=1}^{T} p(x_t \mid x_1, \dots, x_{t-1})$$</p>
+<p>이 분해는 근사가 아니라 항등식이다. 그래서 언어 모델의 일은 "앞부분을 보고 다음 토큰의 분포를 맞히는 것" 하나로 줄어든다. 이렇게 자기가 낸 출력을 다음 입력으로 받아 하나씩 이어 가는 방식을 <dfn data-t="autoregressive">자기회귀</dfn>라 한다. 이 확률을 쓰면 문장의 자연스러움을 점수로 매기고(음성 인식, 맞춤법 교정의 후보 고르기), 분포에서 하나씩 뽑아 새 텍스트를 생성할 수 있다.</p>
+<h3>n-gram 언어 모델</h3>
+<p>신경망 이전에는 바로 앞 $n-1$개 토큰만 본다고 가정하고(마르코프 가정) 말뭉치에서 연속된 토큰 $n$개의 묶음, 즉 <dfn data-t="n-gram">n-gram</dfn>의 횟수를 셌다.</p>
+<p>$$p(x_t \mid x_{&lt;t}) \approx p(x_t \mid x_{t-n+1}, \dots, x_{t-1}) = \frac{\text{count}(x_{t-n+1}, \dots, x_t)}{\text{count}(x_{t-n+1}, \dots, x_{t-1})}$$</p>
+<p>$n = 2$(바이그램)이면 "영"다음에 "화"가 나올 확률을 "영화"의 횟수 ÷ "영"의 횟수로 센다. 두 가지 문제가 있다. 말뭉치에 한 번도 없던 조합은 확률이 0이 되므로 작은 값을 더해 주는 평활화가 필요하고, $n$을 키우면 가능한 조합이 $|V|^n$으로 늘어 대부분이 0번 나온 조합이 된다. 그래서 $n$을 3~5보다 크게 하기 어렵고, 그보다 먼 문맥은 보지 못한다.</p>
+<h3>신경망 언어 모델</h3>
+<p>RNN 언어 모델(Mikolov et al., 2010)은 시점마다 지금까지의 토큰을 은닉 상태 $h_t$로 요약하고, $h_t$에 선형층과 소프트맥스를 붙여 다음 토큰의 분포를 낸다. 문맥 길이에 제한이 없고, 임베딩 덕분에 비슷한 토큰끼리 통계를 나눠 쓴다. "재밌었다"를 많이 본 모델은 처음 보는 "꿀잼이었다" 앞뒤의 패턴도 비슷하게 다룰 수 있다. 7주차의 GPT도 같은 목표(다음 토큰 예측)를 트랜스포머로 푸는 언어 모델이다.</p>
+<p>학습은 다대다 분류다. 시퀀스 $[x_1, \dots, x_T]$에서 입력은 $[x_1, \dots, x_{T-1}]$, 정답은 한 칸 밀린 $[x_2, \dots, x_T]$이고, 모든 시점의 교차 엔트로피를 평균한다. 학습할 때는 모델의 예측이 아니라 실제 앞 토큰을 입력으로 넣는다. 그래서 길이 $T$인 시퀀스 하나에서 $T - 1$개의 예측 문제를 한 번에 푼다.</p>
+
+<h2 data-min="15" data-kind="concept">퍼플렉서티</h2>
+<p>언어 모델은 평가 텍스트에 높은 확률을 줄수록 좋다. 토큰당 평균 교차 엔트로피(자연로그)를 $H$라 하면 <dfn data-t="perplexity">퍼플렉서티</dfn>는</p>
+<p>$$\text{PPL} = \exp(H) = \exp\Big(-\frac{1}{N}\sum_{t=1}^{N} \log p(x_t \mid x_{&lt;t})\Big)$$</p>
+<p>이다. 모델이 매 시점 평균 몇 개의 후보 사이에서 고르게 헷갈리는지로 읽는다. 어휘 $|V|$개 중에서 아무것도 모르고 균등하게 찍는 모델은 $p = 1/|V|$이므로 PPL $= |V|$다. 매번 정답에 확률 1을 주면 PPL $= 1$이다.</p>
+<div class="box ex" data-title="퍼플렉서티 계산"><p>모델이 네 토큰의 정답에 각각 확률 0.5, 0.25, 0.1, 0.8을 주었다.</p>
+<p>$$H = -\tfrac{1}{4}(\ln 0.5 + \ln 0.25 + \ln 0.1 + \ln 0.8) = \tfrac{1}{4}(0.693 + 1.386 + 2.303 + 0.223) = 1.151, \qquad \text{PPL} = e^{1.151} = 3.16$$</p>
+<p>평균적으로 약 3개의 후보 중에서 고르는 정도로 헷갈린다는 뜻이다. 퍼플렉서티는 같은 토큰화, 같은 평가 텍스트끼리만 비교할 수 있다. 음절 단위 모델과 단어 단위 모델의 퍼플렉서티는 한 토큰이 담는 정보량이 달라 직접 비교하면 안 된다.</p></div>
+
+<h2 data-min="25" data-kind="concept">생성과 샘플링</h2>
+<p>학습한 언어 모델로 텍스트를 만들려면 시작 토큰(과 앞부분)을 넣고, 다음 토큰의 분포에서 하나를 골라 다시 입력으로 넣기를 끝 토큰이 나올 때까지 반복한다. RNN은 상태 $(h, c)$를 이어서 넘기므로 매번 처음부터 계산하지 않는다. 문제는 "분포에서 무엇을 고르느냐"다.</p>
+<ul>
+  <li><b><dfn data-t="greedy-decoding">탐욕적 디코딩</dfn>.</b> 매번 확률이 가장 큰 토큰을 고른다. 결정적이고 흔한 표현을 내지만, 같은 구절을 되풀이하는 고리에 빠지기 쉽고 단조롭다.</li>
+  <li><b><dfn data-t="sampling">샘플링</dfn>.</b> 분포 그대로 무작위로 뽑는다. 다양하지만, 확률이 낮은 수많은 토큰 중 하나가 가끔 뽑혀 문장이 엉뚱하게 흐른다.</li>
+  <li><b>온도.</b> 로짓을 온도 $\tau$로 나눈 뒤 소프트맥스를 한다(11일차). $\tau &lt; 1$이면 분포가 날카로워져 탐욕적 디코딩에 가까워지고, $\tau &gt; 1$이면 평평해져 무작위에 가까워진다.</li>
+  <li><b><dfn data-t="top-k">top-k 샘플링</dfn>.</b> 확률이 큰 $k$개 후보만 남기고 다시 정규화해 뽑는다. 엉뚱한 꼬리를 잘라 낸다. 다만 분포가 아주 날카로울 때도 $k$개를, 아주 평평할 때도 $k$개만 남기는 것이 단점이다.</li>
+  <li><b><dfn data-t="top-p">top-p 샘플링</dfn></b>(nucleus, Holtzman et al., 2020). 확률이 큰 순서로 누적 확률이 $p$에 이를 때까지의 후보만 남긴다. 확신할 때는 후보가 적고, 애매할 때는 많아진다.</li>
+</ul>
+<div class="viz-mount" data-viz="sampling"></div>
+<p>실무의 생성에서는 온도 0.7~1.0에 top-p 0.9~0.95를 함께 쓰는 설정이 흔하다. 번역이나 날짜 변환처럼 정답이 하나인 과제는 탐욕적 디코딩이나 빔 서치(41일차)로 가장 그럴듯한 출력을 찾는다.</p>
+
+<h2 data-min="10" data-kind="concept">조건부 언어 모델과 생성 모델로 분류하기</h2>
+<p>리뷰 앞에 감성 토큰(&lt;pos&gt; 또는 &lt;neg&gt;)을 붙여 학습하면 모델은 $p(\text{리뷰} \mid \text{감성})$을 배운다. 생성할 때 감성 토큰을 골라 넣으면 원하는 감성의 리뷰를 만들 수 있다. 조건을 주는 이 방식은 번역(원문이 조건), 이미지 캡션(이미지가 조건)으로 그대로 확장된다.</p>
+<p>같은 모델로 분류도 할 수 있다. 베이즈 정리(6일차)로</p>
+<p>$$p(y \mid \text{리뷰}) \propto p(\text{리뷰} \mid y)\,p(y)$$</p>
+<p>이므로, 리뷰에 &lt;pos&gt;와 &lt;neg&gt;를 각각 붙여 로그 확률을 계산하고 큰 쪽을 고른다. 6일차의 나이브 베이즈 분류기와 같은 생성 모델 방식의 분류이며, 단어의 독립 가정 대신 LSTM 언어 모델을 쓴 것이다. 미니 프로젝트에서 이 방법의 정확도를 잰다.</p>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>다대일(분류): 마지막 상태나 마스크 풀링 → 선형층. 다대다: 시점마다 출력. 시퀀스-투-시퀀스: 다 읽고 새 시퀀스 생성.</li>
+  <li>언어 모델: $p(x_{1:T}) = \prod_t p(x_t \mid x_{&lt;t})$. n-gram은 횟수를 세고 짧은 문맥만 본다. RNN 언어 모델은 은닉 상태로 전체 문맥을 요약한다.</li>
+  <li>학습: 입력과 한 칸 밀린 정답의 시점별 교차 엔트로피. 퍼플렉서티 $= \exp(\text{평균 교차 엔트로피})$, 균등 추측이면 $|V|$.</li>
+  <li>생성: 탐욕적은 단조롭고 반복적, 순수 샘플링은 엉뚱하다. 온도로 날카로움을, top-k·top-p로 후보 범위를 조절한다.</li>
+  <li>조건부 언어 모델은 조건에 맞는 생성을 하고, 베이즈 정리로 분류기도 된다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"리뷰 감성 분류는 어떤 형태의 시퀀스 과제인가?","o":["다대일","다대다(정렬됨)","시퀀스-투-시퀀스","일대다"],"a":0,"e":"시퀀스 전체를 읽고 레이블 하나를 낸다."},
+ {"q":"p(x1, x2, x3)를 연쇄법칙으로 쓴 것은?","o":["p(x1)p(x2)p(x3)","p(x1)p(x2|x1)p(x3|x1,x2)","p(x1)p(x2|x1)p(x3|x2)","p(x1|x2,x3)"],"a":1,"e":"근사 없는 항등식이다. p(x1)p(x2)p(x3)는 독립 가정, p(x1)p(x2|x1)p(x3|x2)는 바로 앞 토큰만 보는 마르코프 가정(바이그램)을 더한 근사다."},
+ {"q":"바이그램 모델이 p(화|영)을 추정하는 방법은?","o":["count(화)/전체","count(영화)/count(영)","count(영화)/count(화)","신경망으로"],"a":1,"e":"앞 토큰이 '영'인 경우 중 다음이 '화'인 비율."},
+ {"q":"어휘 1,000개에서 균등하게 찍는 언어 모델의 퍼플렉서티는?","o":["1","10","1,000","ln 1000"],"a":2,"e":"p = 1/1000이면 교차 엔트로피 ln 1000, PPL = 1000."},
+ {"q":"언어 모델 학습에서 입력이 [<bos>, 재, 밌]이면 정답은?","o":["[재, 밌, 다]","[<bos>, 재, 밌]","[밌, 다, <eos>]","[다]"],"a":0,"e":"한 칸 밀린 시퀀스다."},
+ {"q":"온도 τ를 0에 가깝게 내리면 샘플링은?","o":["완전 무작위가 된다","탐욕적 디코딩에 가까워진다","생성이 멈춘다","top-p와 같아진다"],"a":1,"e":"로짓 / τ가 커져 가장 큰 후보의 확률이 1에 가까워진다."},
+ {"q":"top-p(0.9)가 top-k보다 나은 점은?","o":["항상 더 빠르다","분포의 모양에 따라 후보 수가 저절로 달라진다","결정적이다","반복을 완전히 없앤다"],"a":1,"e":"확신할 때는 후보가 적고 애매할 때는 많다."},
+ {"q":"<pos>/<neg>를 붙여 학습한 언어 모델로 리뷰를 분류하는 근거는?","o":["손실 함수","베이즈 정리 p(y|x) ∝ p(x|y)p(y)","드롭아웃","빔 서치"],"a":1,"e":"두 조건의 로그 확률을 비교한다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>평가 텍스트의 토큰당 평균 교차 엔트로피가 1.5비트(밑이 2인 로그)인 모델의 퍼플렉서티를 구하라. 자연로그로 1.5인 경우와 비교하라.
+    <details class="sol"><summary>풀이</summary><p>밑이 2이면 PPL $= 2^{1.5} \approx 2.83$, 자연로그면 $e^{1.5} \approx 4.48$이다. 같은 숫자라도 로그의 밑에 따라 뜻이 다르므로, 비트 단위(BPC, bits per character)인지 내트 단위인지 확인한다.</p></details></li>
+  <li>후보 다섯 개의 확률이 0.5, 0.2, 0.15, 0.1, 0.05일 때 top-k(k = 2)와 top-p(p = 0.8)로 남는 후보와 다시 정규화한 확률을 구하라.
+    <details class="sol"><summary>풀이</summary><p>top-k: 0.5, 0.2만 남아 0.714, 0.286. top-p: 누적 0.5 → 0.7 → 0.85에서 0.8을 넘으므로 앞의 세 개가 남아 0.588, 0.235, 0.176.</p></details></li>
+  <li>바이그램 모델의 퍼플렉서티가 유니그램보다 낮은 이유와, 같은 데이터에서 5-gram 모델이 바이그램보다 오히려 나빠질 수 있는 이유를 설명하라.
+    <details class="sol"><summary>풀이</summary><p>바이그램은 앞 토큰이라는 정보를 더 쓰므로 다음 토큰을 더 잘 맞힌다. 5-gram은 앞 네 토큰의 조합이 너무 다양해 평가 텍스트의 조합 대부분이 학습 말뭉치에 없거나 몇 번뿐이다. 횟수 추정이 불안정하고 평활화에 기대게 되어 오히려 나빠질 수 있다. 데이터가 많아야 $n$을 키울 수 있다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 음절 단위 LSTM 리뷰 생성기</h2>
+<section class="project" data-title="NSMC 리뷰로 감성 조건부 음절 LSTM 언어 모델을 학습하고, 퍼플렉서티·샘플링 전략·생성 모델 분류를 실험하기" data-min="45">
+<p class="lead">네이버 영화 리뷰로 음절 하나를 토큰으로 하는 2층 LSTM 언어 모델을 학습한다. 리뷰 앞에 감성 토큰을 붙여 긍정·부정 리뷰를 골라 생성하고, n-gram 기준선과 퍼플렉서티를 비교하며, 같은 모델로 감성을 분류해 본다.</p>
+<p><a class="colab" data-nb="d40_char_lm.ipynb">Colab에서 노트북 열기</a></p>
+<ol class="steps">
+  <li><b>데이터.</b> NSMC 학습 리뷰 15만 개에 38일차의 정규화를 적용하고, 길이 10~100자이면서 욕설·비하·선정적 표현이 없는 109,952개를 쓴다(학습 104,952, 검증 5,000). 토큰은 음절 하나이고, 5번 이상 나온 음절과 특수 토큰을 합쳐 어휘는 1,635개다. 리뷰 하나는 <code>[감성 토큰, 음절..., &lt;eos&gt;]</code>가 된다.</li>
+  <li><b>기준선.</b> 유니그램(앞을 보지 않음)과 바이그램(바로 앞 음절 하나, add-0.1 평활화)의 검증 퍼플렉서티를 먼저 잰다.</li>
+  <li><b>학습.</b> 임베딩 128 → 2층 LSTM(은닉 512) → 선형층, 파라미터 446만 개다. AdamW와 원사이클 학습률(최대 0.002), 배치 128로 3에폭 학습하고, 패딩 위치는 <code>ignore_index</code>로 손실에서 뺀다.
+<pre><code class="language-python">class CharLM(nn.Module):
+    def __init__(self, V, emb=128, hidden=512, layers=2, dropout=0.2):
+        super().__init__()
+        self.emb = nn.Embedding(V, emb, padding_idx=PAD)
+        self.rnn = nn.LSTM(emb, hidden, layers, batch_first=True, dropout=dropout)
+        self.drop = nn.Dropout(dropout)
+        self.out = nn.Linear(hidden, V)
+
+    def forward(self, x, state=None):
+        h, state = self.rnn(self.emb(x), state)
+        return self.out(self.drop(h)), state          # 시점마다 다음 음절의 점수</code></pre>
+<table>
+  <thead><tr><th>모델</th><th>보는 문맥</th><th>검증 퍼플렉서티</th></tr></thead>
+  <tbody>
+    <tr><td>균등 추측</td><td>없음</td><td>1,635</td></tr>
+    <tr><td>유니그램</td><td>없음 (음절의 빈도만)</td><td>146.9</td></tr>
+    <tr><td>바이그램</td><td>앞 1음절</td><td>30.4</td></tr>
+    <tr><td>LSTM 1에폭</td><td>앞 전체</td><td>24.5</td></tr>
+    <tr><td>LSTM 2에폭</td><td>앞 전체</td><td>19.2</td></tr>
+    <tr><td><b>LSTM 3에폭</b></td><td>앞 전체</td><td><b>18.5</b></td></tr>
+  </tbody>
+</table>
+<p>앞 음절 하나만 알아도 후보가 147개에서 30개 수준으로 준다. LSTM은 전체 앞부분을 써서 18.5까지 낮춘다. 음절 하나를 맞히는 문제에서 평균 약 19개 후보 사이를 헤맨다는 뜻이다. 학습 퍼플렉서티(19.8)가 검증보다 높은 것은 이상한 일이 아니다. 학습 쪽 값은 드롭아웃을 켠 채, 에폭 동안 변해 가는 가중치로 잰 평균이기 때문이다.</p></li>
+  <li><b>샘플링 비교.</b> 긍정 토큰(첫째, 셋째 줄)과 부정 토큰(둘째 줄)에 "이 영화"를 이어 붙이고, 방법마다 시드 0, 1, 2로 생성한 결과다.
+<table>
+  <thead><tr><th>방법</th><th>생성 결과 (고르지 않은 원래 출력)</th></tr></thead>
+  <tbody><tr><td>탐욕적</td><td>이 영화 최고의 영화..<br>이 영화 보고 나는 영화 보는 내내 이런 영화를 보고 나온 영화<br>이 영화 최고의 영화..</td></tr><tr><td>τ = 0.5</td><td>이 영화를 이런 영화를 보고 감동적이다.<br>이 영화 이딴 영화를 보고 나왔으면 평점이 높은 것 같다..<br>이 영화는 그냥 재밌게 본 영화</td></tr><tr><td>τ = 1.0</td><td>이 영화를 이런 드라미도 너무감도 있게 종교된 드라마,,<br>이 영화 이딴걸 울다마 마이나 지루하다.<br>이 영화는 억지 레이의 명작을 부탁 스토리도 가세의 주연성 정말 좋은가요.</td></tr><tr><td>τ = 1.5</td><td>이 영화일지이 연데슌미리세 너감도 모실의종격특 흡리즈,걸고가,채욕타쪄ㅏ내추선한사호링팡끽렀면ㅡ능휘제k트네랄콩2악빈풍흠 노저음공포먀짱<br>이 영화 이러큐는울다옴 마루나면서더안큼 했는데..뭔만못 갖고따네! 떡니기처추기독들 버그라편당독 정호주얼<br>이 영화는 억지경레 영화도 10부  황밥인군 죤세경쇼주빼곤봤더처럼.할가살남잇냐홍흑. 결아봤췄네 ..지비엘 조리나후, 지3짱,ㅎㄷㅇ병래알품으미.</td></tr><tr><td>top-k 10</td><td>이 영화를 이런 드라미도 못한 영화 이 영화를 보는 내내 이런 것이 있는것이지 모르겠다.. 정말 재미있다<br>이 영화 이딴걸 평점이 없이나 지루하다.<br>이 영화는 다 보는 영화. 이런 시절 최악이 이렇네</td></tr><tr><td>top-p 0.9</td><td>이 영화를 이런 드라마 몰라도 도대체 많이 된 드라마,,<br>이 영화 이딴걸 평점이 없이나 지루하다.<br>이 영화는 억지 레이의 명작을 부탁 스토리도 가세의 주연성 정말 좋은 느낌.</td></tr></tbody>
+</table>
+<p>탐욕적 디코딩은 시드를 바꿔도 똑같은 문장만 내고 흔한 표현에 머문다. τ = 0.5는 짧고 무난하며 대체로 말이 된다. τ = 1.0은 다양하지만 "드라미", "울다마"처럼 없는 말이 섞인다. τ = 1.5는 드문 음절이 마구 뽑혀 글이 무너진다. top-k와 top-p는 온도 1.0의 분포를 쓰면서 꼬리만 잘라 내, 없는 말이 줄어든다. 문장 전체의 줄거리는 어느 방법으로도 이어지지 않는다. 446만 파라미터와 10만 리뷰로 배운 모델의 한계이지 샘플링의 문제가 아니다.</p></li>
+  <li><b>감성 조건.</b> 같은 앞부분, 같은 시드에서 감성 토큰만 바꾼다(top-p 0.9).
+<table>
+  <thead><tr><th style="white-space:nowrap">조건</th><th>생성 결과</th></tr></thead>
+  <tbody><tr><td style="white-space:nowrap">긍정</td><td>배우들 연기력이 좋았다!</td></tr><tr><td style="white-space:nowrap">부정</td><td>배우들 연기력이 못쓰는다. 마지막 연기가 너무 재미있게 못 보고 네이스트 기어 달리는 영화</td></tr><tr><td style="white-space:nowrap">긍정</td><td>스토리가 좋다 ㅋ</td></tr><tr><td style="white-space:nowrap">부정</td><td>스토리가 이러 쓰레기쓰레기도 기대시안하다</td></tr><tr><td style="white-space:nowrap">긍정</td><td>이 감독 이러 쓰레기다 마지막 연기가 있다는 것 같아요 ㅋㅋ 네이 트니노래 달리들 ㅋㅋ</td></tr><tr><td style="white-space:nowrap">부정</td><td>이 감독 이러 쓰레기쓰레기</td></tr></tbody>
+</table>
+<p>토큰 하나가 뒤의 모든 음절에 영향을 준다. "배우들 연기력이" 뒤에 긍정 조건은 "좋았다!"를, 부정 조건은 "못"을 고른다. LSTM의 상태가 맨 앞의 감성 토큰을 끝까지 기억하고 있다는 뜻이다(37일차).</p></li>
+  <li><b>생성 모델로 분류.</b> 검증 리뷰 2,000개에 두 감성 토큰을 각각 붙여 로그 확률을 비교하면 <b>81.9%</b>를 맞힌다. 분류를 위한 학습은 한 번도 하지 않았다. 가장 확신한 부정 리뷰는 "그냥 할말이 없다 쓰잘데기 없고 시간이 너무 아깝다…"(로그 확률 차이 −16.5), 긍정 리뷰는 "정말 재미있고 유쾌한 로맨틱코미디예요…"(+13.5)였다. 42일차에 분류만을 위해 학습한 모델과 비교한다.</li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>이 페이지의 수치와 생성 결과는 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(학습은 bfloat16 혼합 정밀도)로 실행했고 약 12분이 걸렸다. GPU에서는 난수와 연산 순서가 달라 생성되는 문장이 다르다.</p></div>
+<div class="box warn" data-title="생성 모델은 데이터를 닮는다"><p>욕설이 든 리뷰를 먼저 거른 것은 생성 결과에 그대로 나오기 때문이다. 언어 모델은 학습 텍스트의 말투, 맞춤법 오류, 편견까지 배운다. 무엇을 학습시킬지 고르는 일이 모델 설계만큼 중요하다(47일차).</p></div>
+</section>

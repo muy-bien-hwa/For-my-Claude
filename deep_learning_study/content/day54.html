@@ -1,0 +1,243 @@
+<ul class="goals">
+  <li>모델 하나를 학습하고 실행하는 데 드는 메모리를 계산할 수 있다.</li>
+  <li>데이터 병렬과 기울기 누적의 원리를 설명할 수 있다.</li>
+  <li>양자화, 가지치기, 지식 증류의 원리를 비교하고 상황에 맞게 고를 수 있다.</li>
+  <li>모델을 ONNX로 내보내 검증하고, 지연 시간을 재고, 웹 데모로 공개할 수 있다.</li>
+  <li>배포한 뒤에 무엇을 지켜봐야 하는지 말할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">비용 계산하기</h2>
+<p>연구의 목표가 정확도라면, 제품의 목표는 <b>정해진 비용과 시간 안에서의</b> 정확도다. 먼저 얼마가 드는지 계산할 줄 알아야 한다.</p>
+<table>
+  <thead><tr><th>수의 형식</th><th>바이트</th><th>범위와 정밀도</th><th>쓰임</th></tr></thead>
+  <tbody>
+    <tr><td>float32</td><td>4</td><td>유효 숫자 약 7자리</td><td>학습의 기본</td></tr>
+    <tr><td>bfloat16</td><td>2</td><td>범위는 float32와 같고 유효 숫자 약 2~3자리</td><td>혼합 정밀도 학습(30일차)</td></tr>
+    <tr><td>float16</td><td>2</td><td>최대 65,504. 작은 기울기가 0이 될 수 있다</td><td>GPU 추론, 손실 스케일링과 함께 학습</td></tr>
+    <tr><td>int8</td><td>1</td><td>−128~127의 정수</td><td>양자화한 추론</td></tr>
+    <tr><td>int4</td><td>0.5</td><td>16단계</td><td>LLM의 가중치</td></tr>
+  </tbody>
+</table>
+<div class="box ex" data-title="70억 개짜리 모델"><p><b>추론.</b> 가중치만 float32로 28 GB, bfloat16으로 14 GB, int4로 3.5 GB다. 여기에 KV 캐시(45일차)가 더해진다.</p>
+<p><b>학습.</b> Adam으로 전체를 학습하면 파라미터 하나마다 가중치, 기울기, 두 모멘트를 float32로 저장해 $4 \times 4 = 16$바이트, 모두 112 GB다. 역전파를 위해 저장하는 활성값은 별도다. LoRA(47일차)는 뒤의 세 가지를 1% 미만의 파라미터에만 둔다.</p></div>
+<h3>여러 GPU로 나누기</h3>
+<p>배치를 GPU 수만큼 나누어 각자 순전파와 역전파를 하고, 기울기를 평균한 뒤 똑같이 갱신하는 방법이 <dfn data-t="data-parallel">데이터 병렬</dfn>이다. 기울기는 표본에 대한 평균이므로 나누어 계산해 평균해도 결과가 같다. GPU가 하나뿐이라면 작은 배치 여러 개의 기울기를 더한 뒤 한 번 갱신하는 <b>기울기 누적</b>으로 같은 효과를 낸다. 모델이 한 GPU에 들어가지 않으면 층이나 행렬 자체를 나누는 모델 병렬이 필요하다.</p>
+<pre class="run"><code>import numpy as np
+
+rng = np.random.default_rng(0)
+X, y, w = rng.standard_normal((64, 10)), rng.standard_normal(64), rng.standard_normal(10)
+grad = lambda X, y: 2 * X.T @ (X @ w - y) / len(y)             # 평균제곱오차의 기울기
+
+whole = grad(X, y)
+parts = np.mean([grad(a, b) for a, b in zip(np.split(X, 4), np.split(y, 4))], axis=0)
+print("배치 64의 기울기와 배치 16 네 개의 평균이 같은가:", np.allclose(whole, parts))
+</code></pre>
+
+<h2 data-min="30" data-kind="concept">양자화</h2>
+<p><dfn data-t="quantization">양자화</dfn>는 실수를 적은 비트의 정수로 바꾸는 것이다. int8로 바꾸면 크기가 4분의 1이 되고, 정수 연산은 빠르고 전력도 적게 든다. 대칭 양자화는 배율 $s$ 하나로 바꾼다.</p>
+<p>$$q = \mathrm{round}\!\left(\frac{w}{s}\right), \qquad s = \frac{\max|w|}{2^{b-1} - 1}, \qquad \hat{w} = s\,q$$</p>
+<div class="viz-mount" data-viz="quantization"></div>
+<p>반올림 오차는 최대 $s/2$이고, 고르게 퍼져 있다고 보면 표준편차가 $s/\sqrt{12}$다. 비트를 하나 줄이면 $s$가 약 두 배가 되어 오차도 두 배가 된다.</p>
+<ul>
+  <li><b>채널별 배율.</b> 층 전체에 배율 하나를 쓰면 값이 큰 채널 하나 때문에 나머지 채널의 눈금이 거칠어진다. 출력 채널마다 배율을 따로 두면 추가 비용은 거의 없이 오차가 크게 준다.</li>
+  <li><b>학습 후 양자화.</b> 학습이 끝난 모델을 그대로 바꾼다. int8이면 정확도가 거의 떨어지지 않는 경우가 많다. 활성값도 정수로 바꾸려면 대표 데이터 수백 개로 값의 범위를 미리 재야 한다(보정).</li>
+  <li><b>양자화 인식 학습.</b> 순전파에서 반올림을 흉내 내며 미세조정한다. 4비트 이하에서 정확도를 지키는 데 쓴다. 반올림은 기울기가 0이므로 역전파에서는 반올림이 없었던 것처럼 통과시킨다.</li>
+</ul>
+<pre class="run"><code>def quantize(W, bits, per_channel):
+    """W: (출력 채널, 입력). 되돌린 값을 돌려준다"""
+    qmax = 2 ** (bits - 1) - 1
+    m = np.abs(W).max(1, keepdims=True) if per_channel else np.abs(W).max()
+    s = m / qmax
+    return np.clip(np.round(W / s), -qmax, qmax) * s
+
+# 채널마다 크기가 다른 가중치 (배치 정규화를 쓴 합성곱에서 흔하다)
+scale = np.exp(rng.normal(0, 1, (64, 1)))
+W = scale * rng.normal(0, 0.05, (64, 256))
+rel = lambda A: np.sqrt(((A - W) ** 2).mean(1) / (W ** 2).mean(1))       # 채널별 상대 오차
+print("비트   텐서별 (중앙값, 최악)     채널별 (중앙값, 최악)")
+for b in (8, 6, 4, 3):
+    a, c = rel(quantize(W, b, False)), rel(quantize(W, b, True))
+    print(f"{b:3d}    {np.median(a):6.1%}  {a.max():7.1%}         {np.median(c):6.1%}  {c.max():6.1%}")
+</code></pre>
+<p>텐서별 방식에서는 값이 작은 채널의 가중치가 모두 0으로 반올림되어 상대 오차가 100%가 되기도 한다. 그 채널은 죽은 것이나 다름없다.</p>
+
+<h2 data-min="25" data-kind="concept">지식 증류와 가지치기</h2>
+<p><dfn data-t="distillation">지식 증류</dfn>(Hinton et al., 2015)는 큰 모델(교사)의 예측을 정답 삼아 작은 모델(학생)을 학습하는 방법이다. 실제 정답은 "셔츠"라는 한 단어지만, 교사의 확률에는 "티셔츠와도 닮았고, 가방과는 전혀 다르다"는 정보가 들어 있다. 소프트맥스에 온도 $\tau$를 넣어 작은 확률들을 키우면 이 정보가 더 잘 드러난다.</p>
+<p>$$L = a\,\tau^2\, D_{KL}\big(\mathrm{softmax}(z_T/\tau)\,\|\,\mathrm{softmax}(z_S/\tau)\big) + (1 - a)\,\mathrm{CE}(y, z_S)$$</p>
+<p>온도로 나누면 기울기가 약 $1/\tau^2$배로 작아지므로 $\tau^2$를 곱해 두 항의 균형을 유지한다.</p>
+<div class="box ex" data-title="온도의 효과"><p>교사의 로짓이 (셔츠 6, 티셔츠 4, 가방 −2)다. $\tau = 1$이면 확률이 (0.881, 0.119, 0.0003)이고 $\tau = 4$면 (0.574, 0.348, 0.078)이다. 학생은 "셔츠 다음으로 티셔츠"라는 순서와 그 정도를 배운다.</p></div>
+<p><dfn data-t="pruning">가지치기</dfn>는 없어도 되는 가중치를 0으로 만드는 방법이다. 절댓값이 작은 가중치를 흩어진 채로 없애면(비구조적) 90%를 지워도 정확도가 크게 떨어지지 않는 경우가 있지만, 희소 행렬을 위한 전용 연산이 없으면 빨라지지 않는다. 채널이나 헤드를 통째로 없애면(구조적) 덜 지워도 실제로 빨라진다.</p>
+<table>
+  <thead><tr><th>방법</th><th>크기</th><th>속도</th><th>드는 노력</th><th>먼저 시도할 때</th></tr></thead>
+  <tbody>
+    <tr><td>int8 양자화</td><td>1/4</td><td>2~4배 (지원하는 장치)</td><td>작다</td><td>언제나 첫 번째</td></tr>
+    <tr><td>지식 증류</td><td>원하는 만큼</td><td>학생 모델에 따라</td><td>다시 학습</td><td>훨씬 작은 모델이 필요할 때</td></tr>
+    <tr><td>구조적 가지치기</td><td>30~70%</td><td>비례해서</td><td>지우고 미세조정을 반복</td><td>구조를 유지해야 할 때</td></tr>
+  </tbody>
+</table>
+
+<h2 data-min="25" data-kind="concept">내보내기와 배포</h2>
+<p>학습 코드와 서비스 코드는 요구가 다르다. 서버나 휴대폰에 PyTorch 전체를 올리는 대신, 계산 그래프와 가중치만 담은 공통 형식인 <dfn data-t="onnx">ONNX</dfn>로 내보내 가벼운 실행기(ONNX Runtime)로 돌린다. 브라우저에서도 실행할 수 있다.</p>
+<pre><code class="language-python">model.eval()                                                  # 드롭아웃과 배치 정규화를 추론 모드로
+batch = torch.export.Dim("batch", min=1, max=4096)            # 배치 크기는 실행할 때 정한다
+torch.onnx.export(model, (x[:2],), "model.onnx", input_names=["image"], output_names=["logits"],
+                  dynamic_shapes=({0: batch},), dynamo=True)
+
+import onnxruntime as ort
+sess = ort.InferenceSession("model.onnx")
+out = sess.run(None, {"image": x.numpy()})[0]                 # PyTorch 없이 실행
+print(abs(out - model(x).detach().numpy()).max())             # 반드시 원래 모델과 비교한다</code></pre>
+<p>모델을 요청에 응답하는 서비스로 운영하는 것을 <dfn data-t="serving">모델 서빙</dfn>이라 한다. 다음 두 값은 서로 당긴다.</p>
+<ul>
+  <li><b>지연 시간</b>(latency): 요청 하나의 응답에 걸리는 시간. 평균보다 <b>95% 또는 99% 백분위</b>를 본다. 평균이 20 ms라도 100명 중 5명이 2초를 기다린다면 좋은 서비스가 아니다.</li>
+  <li><b>처리량</b>(throughput): 1초에 처리하는 요청 수. 요청을 모아 배치로 처리하면 늘지만, 모으는 동안 지연 시간이 늘어난다.</li>
+</ul>
+<div class="box warn" data-title="학습과 서비스의 불일치"><p>배포한 모델의 정확도가 기대보다 낮을 때 가장 흔한 원인은 모델이 아니라 <b>전처리의 차이</b>다. 색 채널의 순서(RGB/BGR), 정규화의 평균과 표준편차, 크기 조절의 방법, 배경의 밝기가 하나라도 다르면 조용히 성능이 떨어진다. 같은 입력을 학습 코드와 서비스 코드에 모두 넣어 출력이 같은지 확인하는 시험을 만들어 둔다.</p></div>
+<h3>배포한 뒤</h3>
+<p>모델의 학습, 배포, 감시, 재학습을 반복 가능한 과정으로 운영하는 일을 <dfn data-t="mlops">MLOps</dfn>라 한다. 핵심 질문은 셋이다.</p>
+<ol class="steps">
+  <li><b>재현할 수 있는가.</b> 코드, 데이터, 설정, 가중치의 버전을 함께 기록한다.</li>
+  <li><b>나빠지면 알 수 있는가.</b> 정답은 늦게 오거나 오지 않으므로 입력의 분포와 예측의 분포, 확신도의 변화를 지켜본다. 계절이 바뀌면 옷 사진도 바뀐다(분포 이동).</li>
+  <li><b>되돌릴 수 있는가.</b> 새 모델은 일부 요청에만 먼저 적용해 비교하고(A/B 시험), 문제가 있으면 바로 이전 모델로 돌아간다.</li>
+</ol>
+
+<h2 data-min="60" data-kind="project">미니 프로젝트: 지식 증류와 Gradio 데모</h2>
+<section class="project" data-title="의류 분류기를 26분의 1 크기로 증류하고, int8로 양자화하고, ONNX로 내보내 웹 데모를 만들기" data-min="60">
+<p class="lead">Fashion-MNIST 분류기 하나를 학습부터 공개까지 끌고 간다. 단계마다 정확도, 크기, 속도를 재어 무엇을 얻고 무엇을 잃었는지 표로 남긴다.</p>
+<p><a class="colab" data-nb="d54_compress_deploy.ipynb">Colab에서 노트북 열기</a></p>
+<ol class="steps">
+  <li><b>교사와 학생.</b> 교사는 22만 개짜리 CNN으로 검증 정확도 92.2%, 학생은 같은 구조에서 채널을 크게 줄인 8,618개짜리다(26분의 1).</li>
+  <li><b>부드러운 정답 보기.</b> 검증 이미지의 셔츠 한 장에 대한 교사의 확률이다. 정답은 셔츠인데 교사는 풀오버 쪽으로 기울었다. 틀렸지만 "윗옷 네 종류 중 하나"라는 정보는 옳다. 온도 4에서는 네 후보가 더 비슷해진다.
+<table>
+  <thead><tr><th>온도</th><th>풀오버</th><th>셔츠 (정답)</th><th>티셔츠</th><th>드레스</th></tr></thead>
+  <tbody><tr><td>τ = 1</td><td>0.543</td><td>0.235</td><td>0.173</td><td>0.048</td></tr><tr><td>τ = 4</td><td>0.288</td><td>0.233</td><td>0.216</td><td>0.157</td></tr></tbody>
+</table></li>
+  <li><b>증류의 효과.</b> 같은 학생을 네 가지 방법으로 학습했다. 값은 시드 세 개의 평균이다.
+<pre><code class="language-python">soft = F.softmax(teacher(x) / tau, 1)                         # 교사의 부드러운 정답 (기울기 없음)
+kd = F.kl_div(F.log_softmax(z / tau, 1), soft, reduction="batchmean") * tau ** 2
+loss = a * kd + (1 - a) * F.cross_entropy(z, y)               # a = 0.7</code></pre>
+<table>
+  <thead><tr><th>학습 방법</th><th>이미지 2,000장</th><th>이미지 55,000장</th></tr></thead>
+  <tbody>
+    <tr><td>실제 정답만</td><td>80.5%</td><td>86.0%</td></tr>
+    <tr><td><b>증류, τ = 1</b></td><td><b>81.0%</b></td><td><b>86.4%</b></td></tr>
+    <tr><td>증류, τ = 4</td><td>79.6%</td><td>84.6%</td></tr>
+    <tr><td>교사의 예측만 (실제 정답을 쓰지 않음)</td><td>-</td><td><b>86.4%</b></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>τ = 1의 이득은 0.3~0.4%p로 작다.</b> 학생의 크기가 교사의 26분의 1이라 배울 그릇이 작다. 다만 같은 시드끼리 짝지은 여섯 번의 비교(이미지 수 둘 × 시드 셋)에서 여섯 번 모두 증류가 높았다.</li>
+  <li><b>τ = 4는 오히려 손해다.</b> 온도가 높으면 학생은 "가방일 확률이 0.1%인가 0.3%인가"와 같은 작은 확률까지 맞히려고 애쓴다. 작은 학생은 거기에 쓸 여력이 없다. Hinton 등도 학생이 아주 작을 때는 중간 이하의 온도가 낫다고 보고했다. 흔히 쓰는 값이라고 그대로 가져오지 말고 검증 세트로 고른다.</li>
+  <li><b>실제 정답이 없어도 된다.</b> 교사의 예측만으로 학습한 학생이 정답으로 학습한 학생에 뒤지지 않았다. 레이블이 없는 사진이 많고 좋은 교사가 하나 있으면, 교사가 레이블을 대신 붙여 줄 수 있다는 뜻이다. 증류가 실무에서 가장 쓸모 있는 상황이다.</li>
+</ul></li>
+  <li><b>양자화.</b> 가중치를 b비트로 반올림했다가 되돌려 검증 정확도를 잰다.
+<figure class="fig">
+<svg viewBox="0 0 640 270" width="640" role="img" aria-label="비트 수에 따른 검증 정확도">
+  <g font-size="12">
+  <line x1="62" y1="224.0" x2="624" y2="224.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="228.0" text-anchor="end" class="s-txm" font-size="11">0</text>
+  <line x1="62" y1="182.0" x2="624" y2="182.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="186.0" text-anchor="end" class="s-txm" font-size="11">20</text>
+  <line x1="62" y1="140.0" x2="624" y2="140.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="144.0" text-anchor="end" class="s-txm" font-size="11">40</text>
+  <line x1="62" y1="98.0" x2="624" y2="98.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="102.0" text-anchor="end" class="s-txm" font-size="11">60</text>
+  <line x1="62" y1="56.0" x2="624" y2="56.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="60.0" text-anchor="end" class="s-txm" font-size="11">80</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">100</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="240" text-anchor="middle" class="s-txm" font-size="11">2</text>
+  <line x1="155.7" y1="14" x2="155.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="155.7" y="240" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="249.3" y1="14" x2="249.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="249.3" y="240" text-anchor="middle" class="s-txm" font-size="11">4</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="240" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="436.7" y1="14" x2="436.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="436.7" y="240" text-anchor="middle" class="s-txm" font-size="11">6</text>
+  <line x1="530.3" y1="14" x2="530.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="530.3" y="240" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="240" text-anchor="middle" class="s-txm" font-size="11">8</text>
+  <rect x="62" y="14" width="562" height="210" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,194.8 155.7,39.3 249.3,33.3 436.7,30.5 624.0,30.6" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="194.8" r="2.6"/><circle cx="155.7" cy="39.3" r="2.6"/><circle cx="249.3" cy="33.3" r="2.6"/><circle cx="436.7" cy="30.5" r="2.6"/><circle cx="624.0" cy="30.6" r="2.6"/></g>
+  <polyline points="62.0,202.1 155.7,99.8 249.3,37.8 436.7,32.0 624.0,30.9" class="s-ac" stroke-width="2" fill="none" stroke-dasharray="5 4"/>
+  <polyline points="62.0,185.2 155.7,71.3 249.3,50.2 436.7,44.2 624.0,43.2" class="s-org" stroke-width="2" fill="none"/>
+  <g class="s-orgf"><circle cx="62.0" cy="185.2" r="2.6"/><circle cx="155.7" cy="71.3" r="2.6"/><circle cx="249.3" cy="50.2" r="2.6"/><circle cx="436.7" cy="44.2" r="2.6"/><circle cx="624.0" cy="43.2" r="2.6"/></g>
+  <polyline points="62.0,203.1 155.7,96.9 249.3,67.9 436.7,45.5 624.0,43.5" class="s-org" stroke-width="2" fill="none" stroke-dasharray="5 4"/>
+  <rect x="496.4" y="142" width="113.6" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="502.4" y1="154" x2="526.4" y2="154" class="s-ac" stroke-width="2"/>
+  <text x="532.4" y="158" class="s-tx" font-size="11">교사, 채널별</text>
+  <line x1="502.4" y1="172" x2="526.4" y2="172" class="s-ac" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="532.4" y="176" class="s-tx" font-size="11">교사, 텐서별</text>
+  <line x1="502.4" y1="190" x2="526.4" y2="190" class="s-org" stroke-width="2"/>
+  <text x="532.4" y="194" class="s-tx" font-size="11">학생, 채널별</text>
+  <line x1="502.4" y1="208" x2="526.4" y2="208" class="s-org" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="532.4" y="212" class="s-tx" font-size="11">학생, 텐서별</text>
+  <text x="343.0" y="262" text-anchor="middle" class="s-txm">비트 수</text>
+  <text x="14" y="119.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 119.0)">검증 정확도 (%)</text>
+  </g>
+</svg>
+<figcaption>실선은 채널별 배율, 점선은 텐서별 배율. 8비트에서는 원래 정확도(교사 92.2%, 학생 86.0%)와 거의 같다.</figcaption>
+</figure>
+<p>8비트에서는 정확도가 사실상 그대로다. 비트를 줄일수록 채널별 배율의 이득이 커진다. 교사의 3비트에서 텐서별은 59.1%로 무너지지만 채널별은 88.0%를 지킨다. 같은 4비트라도 학생(82.7%)이 교사(90.8%)보다 더 많이 잃는다. 작은 모델은 남는 여유가 없어 양자화에 더 약하다.</p></li>
+  <li><b>ONNX로 내보내기.</b> 학생을 내보내 ONNX Runtime으로 실행한다. PyTorch와 출력의 최대 차이는 $7.6 \times 10^{-6}$이고 테스트 1만 장의 정확도도 85.1%로 같다.
+<table>
+  <thead><tr><th>단계</th><th>파라미터</th><th>파일 크기</th><th>테스트 정확도</th><th>이미지 1장 지연 시간 (중앙값 / 95%)</th></tr></thead>
+  <tbody>
+    <tr><td>교사, PyTorch</td><td>223,562</td><td>882 KB</td><td>91.6%</td><td>0.49 / 0.62 ms</td></tr>
+    <tr><td>학생, PyTorch</td><td>8,618</td><td>42 KB</td><td>85.1%</td><td>0.23 / 0.29 ms</td></tr>
+    <tr><td>학생, ONNX Runtime</td><td>8,618</td><td>54 KB</td><td>85.1%</td><td><b>0.06 / 0.09 ms</b></td></tr>
+    <tr><td>학생, int8 가중치</td><td>8,618</td><td><b>18 KB</b></td><td>85.2%</td><td>(재지 않음)</td></tr>
+  </tbody>
+</table>
+<p>크기는 49분의 1, 지연 시간은 8분의 1이 되었고 정확도 6.4%p를 잃었다. 이 교환이 좋은지는 용도가 정한다. 6.4%p가 너무 크다면 학생을 키운다. 또 파라미터는 26분의 1인데 PyTorch에서의 시간은 절반에 그쳤다. 이렇게 작은 모델에서는 계산보다 층을 하나씩 호출하는 비용이 크기 때문이고, 그래프 전체를 한 번에 실행하는 ONNX Runtime에서 그 비용이 사라진다.</p>
+<p>int8은 가중치만 정수로 저장한 크기다. 계산은 되돌린 실수로 했으므로 속도는 재지 않았다. 작은 파일에서는 이름과 형식 정보도 자리를 차지해 정확히 4분의 1이 되지는 않는다.</p></li>
+  <li><b>Gradio 데모.</b> 함수 하나와 입출력의 종류만 정하면 웹 화면이 만들어진다.
+<pre><code class="language-python">def classify(image):                                          # PIL 이미지 → {클래스: 확률}
+    g = np.asarray(image.convert("L").resize((28, 28)), dtype=np.float32) / 255
+    if g[[0, -1], :].mean() &gt; 0.5:                            # 흰 바탕이면 밝기를 뒤집는다
+        g = 1 - g
+    x = ((g - 0.2860) / 0.3530)[None, None]                   # 학습 때와 똑같은 정규화
+    z = sess.run(None, {"image": x})[0][0]
+    p = np.exp(z - z.max())
+    return {c: float(v) for c, v in zip(CLASSES, p / p.sum())}
+
+demo = gr.Interface(classify, gr.Image(type="pil"), gr.Label(num_top_classes=3))
+demo.launch(share=True)                                       # 72시간 동안 유효한 공개 주소</code></pre>
+<p>Fashion-MNIST는 검은 바탕에 밝은 옷이고, 사람이 찍은 사진은 대개 흰 바탕이다. 뒤집는 줄이 없으면 데모의 결과가 엉망이 된다. 휴대폰으로 찍은 사진 열 장을 넣어 테스트 정확도와 비교해 본다. 테스트보다 낮게 나오기 쉽다. 학습 데이터와 실제 입력의 차이(분포 이동)를 눈으로 확인하는 가장 빠른 방법이다.</p></li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치는 노트북을 처음부터 끝까지 실행해 얻었다(CPU, 약 19분). 지연 시간은 다른 작업이 함께 돌던 컴퓨터에서 쟀으므로 절댓값보다 비율을 본다. Gradio 화면은 객체를 만드는 데까지만 확인했고 공개 주소로 띄우는 단계는 실행하지 않았다.</p></div>
+</section>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>메모리는 파라미터 수 × 바이트다. Adam으로 학습하면 추론의 네 배 이상이 든다.</li>
+  <li>양자화는 비트를, 증류는 구조를, 가지치기는 연결을 줄인다. int8 양자화를 가장 먼저 시도한다.</li>
+  <li>증류는 교사의 부드러운 확률에 담긴 클래스 사이의 관계를 학생에게 전한다.</li>
+  <li>내보낸 모델은 원래 모델과 출력을 비교하고, 전처리가 학습 때와 같은지 시험한다. 배포한 뒤에는 입력과 예측의 분포를 지켜본다.</li>
+</ul></div>
+
+<h2 data-min="10" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"파라미터 1억 개인 모델을 int8로 저장하면 크기는 약?","o":["50 MB","100 MB","400 MB","800 MB"],"a":1,"e":"파라미터 하나에 1바이트."},
+ {"q":"배치 256이 메모리에 들어가지 않는다. 같은 기울기를 얻는 방법은?","o":["학습률을 줄인다","배치 64의 기울기를 네 번 누적해 평균한 뒤 갱신한다","에폭을 늘린다","드롭아웃을 끈다"],"a":1,"e":"기울기 누적. 배치 정규화가 있으면 통계는 배치 64로 계산된다는 차이가 남는다."},
+ {"q":"max|w| = 1.27인 가중치를 대칭 int8로 양자화할 때 배율 s는?","o":["0.001","0.01","0.1","1.27"],"a":1,"e":"1.27 / 127."},
+ {"q":"채널별 양자화가 텐서별보다 나은 이유는?","o":["비트를 더 쓴다","채널마다 값의 범위가 달라 각자 알맞은 눈금을 쓸 수 있다","층을 줄인다","학습을 다시 한다"],"a":1,"e":"큰 채널 하나가 전체의 눈금을 거칠게 만드는 일을 막는다."},
+ {"q":"증류에서 교사의 확률이 실제 정답보다 나은 점은?","o":["항상 정확하다","클래스 사이의 닮은 정도를 담고 있다","크기가 작다","계산이 필요 없다"],"a":1,"e":"온도를 높이면 더 잘 드러난다."},
+ {"q":"가중치의 90%를 흩어진 채 0으로 만들었는데 속도가 그대로다. 이유는?","o":["학습이 덜 되었다","보통의 행렬 곱은 0도 똑같이 계산한다","0이 너무 적다","정확도가 떨어졌다"],"a":1,"e":"희소 연산을 쓰거나 채널 단위로 없애야 빨라진다."},
+ {"q":"ONNX로 내보낸 뒤 가장 먼저 할 일은?","o":["바로 배포한다","같은 입력으로 원래 모델과 출력을 비교한다","다시 학습한다","파일 이름을 바꾼다"],"a":1,"e":"train 모드로 내보내거나 배치 크기가 고정되는 실수가 흔하다."},
+ {"q":"지연 시간을 평균 대신 95% 백분위로 보는 이유는?","o":["계산이 쉬워서","일부 사용자가 겪는 아주 느린 응답이 평균에 가려져서","항상 더 작아서","처리량을 알 수 있어서"],"a":1,"e":"느린 꼬리가 사용자의 경험을 정한다."}
+]</script>
+
+<h2 data-min="10" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>가중치 (0.50, −0.30, 0.08, −1.00)을 대칭 4비트로 양자화하고 되돌린 값과 최대 오차를 구하라.
+    <details class="sol"><summary>풀이</summary><p>$s = 1.00/7 = 0.1429$. $w/s = (3.5, -2.1, 0.56, -7)$을 반올림하면 $(4, -2, 1, -7)$이고(3.5는 짝수인 4로 간다), 되돌리면 $(0.571, -0.286, 0.143, -1.000)$이다. 최대 오차는 $0.071 = s/2$다.</p></details></li>
+  <li>요청이 1초에 200개 들어온다. 배치 1의 처리 시간은 10 ms, 배치 16은 40 ms다. 배치 1로 처리할 수 있는가? 배치 16이면 어떤가?
+    <details class="sol"><summary>풀이</summary><p>배치 1은 초당 100개라 밀린다. 배치 16은 $16/0.04 = 400$개라 충분하다. 16개가 모이는 데 $16/200 = 80$ ms가 걸리므로 가장 먼저 온 요청은 최대 80 + 40 = 120 ms를 기다린다. 최대 대기 시간을 정해 두고 그때까지 모인 만큼만 처리하는 방법을 쓴다.</p></details></li>
+  <li>휴대폰 앱에 넣을 모델이다. 지금 모델은 100 MB, 정확도 94%이고, 조건은 10 MB 이하, 93% 이상이다. 시도할 순서를 정하라.
+    <details class="sol"><summary>풀이</summary><p>먼저 int8 양자화로 25 MB를 만들고 정확도를 확인한다(보통 0.1~0.5%p 하락). 아직 크므로 파라미터가 3분의 1 이하인 작은 구조를 교사(원래 모델)의 확률로 증류한다. 증류한 모델을 다시 int8로 바꾸면 8 MB 안팎이 된다. 단계마다 검증 정확도를 재고, 93%에 못 미치면 학생의 크기를 조금 키운다.</p></details></li>
+</ol>

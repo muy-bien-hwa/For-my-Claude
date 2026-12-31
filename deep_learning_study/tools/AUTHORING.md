@@ -72,6 +72,7 @@ SVG 그림은 테마 변수를 쓰는 클래스로 색을 지정한다: `s-ln`(�
 
 - 브라우저 실습의 실제 데이터: `load_data('digits' | 'iris' | 'breast_cancer' | 'wine')` → 사전(dict) 반환 (`X`, `y`, `feature_names`, `target_names`).
 - 출처: UCI Machine Learning Repository (CC BY 4.0). scikit-learn 동봉본을 JSON으로 변환.
+- 텍스트: `load_data('nsmc_small')`(`text`, `y`: 리뷰 3,000개), `load_data('nsmc_w2v')`(`words`, `vec`: base64 int8, `dim`, `polarity`, `count`). 출처는 NSMC(CC0). 욕설·비하·선정적 표현을 걸렀으며, 화면에 리뷰를 보일 때는 같은 기준을 지킨다.
 
 ## 6. 검증
 

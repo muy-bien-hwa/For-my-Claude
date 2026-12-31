@@ -162,6 +162,8 @@ kbd { font-size: 12px; border: 1px solid var(--border-strong); border-bottom-wid
 table { border-collapse: collapse; width: 100%; margin: 20px 0 24px; font-size: 14.5px; display: block; overflow-x: auto; }
 thead th { background: var(--surface-2); font-weight: 700; color: var(--text); }
 th, td { border-bottom: 1px solid var(--border); padding: 10px 14px; text-align: left; vertical-align: top; line-height: 1.6; }
+th, td { word-break: keep-all; }   /* 한글이 한 글자씩 세로로 쪼개지지 않게 띄어쓰기에서만 줄을 바꾼다. 넘치면 표 안에서 가로로 민다 */
+@media (max-width: 640px) { th, td { padding: 8px 10px; } }
 table caption { caption-side: top; text-align: left; font-size: 13.5px; color: var(--muted); padding-bottom: 8px; }
 
 /* 학습 목표 */
@@ -216,6 +218,7 @@ table caption { caption-side: top; text-align: left; font-size: 13.5px; color: v
 
 /* 그림 */
 figure.fig { margin: 32px 0; padding: 24px 20px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: center; }
+figure.fig img { max-width: 100%; height: auto; border-radius: 6px; background: #ffffff; }   /* 노트북에서 만든 그림은 흰 바탕 */
 figure.fig svg { max-width: 100%; height: auto; display: block; margin: 0 auto; overflow: visible; }
 figure.fig figcaption { font-size: 13.5px; color: var(--muted); margin-top: 14px; line-height: 1.6; text-align: center; }
 figure.fig figcaption b.fno { color: var(--text-2); margin-right: 6px; }
@@ -262,6 +265,12 @@ ol.steps > li::before { content: counter(st); position: absolute; left: 0; top: 
 /* 코드 */
 pre { margin: 20px 0; border-radius: 6px; overflow: auto; background: var(--code-bg); border: 1px solid var(--border); font-size: 13.5px; line-height: 1.65; color: var(--code-text); }
 pre code { display: block; padding: 16px 18px; background: none; }
+/* 정적 출력 블록 (Colab 실습 페이지): 바로 위 코드 블록에 붙여 보여 준다 */
+pre.out { background: var(--surface); color: var(--text-2); font-size: 13px; }
+pre.out::before { content: "출력"; display: block; padding: 8px 18px 0; font: 600 11.5px "Noto Sans KR", system-ui, sans-serif; color: var(--muted); }
+pre.out code { padding: 6px 18px 12px; white-space: pre-wrap; }
+pre:has(+ pre.out) { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+pre + pre.out { margin-top: 0; border-top: 1px dashed var(--border-strong); border-top-left-radius: 0; border-top-right-radius: 0; }
 .hljs-keyword, .hljs-selector-tag, .hljs-literal { color: var(--hl-kw); }
 .hljs-string, .hljs-regexp { color: var(--hl-str); }
 .hljs-number { color: var(--hl-num); }

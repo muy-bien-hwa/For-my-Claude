@@ -1,0 +1,505 @@
+<ul class="goals">
+  <li>원문이 모델 입력(정수 ID 텐서)이 되기까지의 단계(정규화 → 토큰화 → ID 변환 → 패딩)를 설명할 수 있다.</li>
+  <li>유니코드 정규화(NFC·NFD)를 이해하고, 과제에 맞게 텍스트 정규화 규칙을 정할 수 있다.</li>
+  <li>문자·단어·서브워드 토큰화의 어휘 크기, 시퀀스 길이, 미등록 단어 비율을 수치로 비교할 수 있다.</li>
+  <li>BPE의 학습과 적용 절차를 설명하고 직접 구현할 수 있다.</li>
+  <li>패딩과 마스크로 길이가 다른 시퀀스를 배치로 묶고, 마스크로 평균과 손실을 올바르게 계산할 수 있다.</li>
+</ul>
+
+<h2 data-min="10" data-kind="concept">텍스트에서 텐서까지</h2>
+<p>신경망은 숫자만 다룬다. 문장을 모델에 넣으려면 문장을 정해진 단위로 자르고, 각 조각을 정수 번호로 바꿔야 한다. 이 조각이 <dfn data-t="token">토큰</dfn>이고, 텍스트를 토큰의 열로 나눠 정수 ID로 바꾸는 과정이 <dfn data-t="tokenization">토큰화</dfn>다. 모델이 아는 토큰 전체와 각 토큰의 번호를 적은 표를 <dfn data-t="vocabulary">어휘 사전</dfn>이라 한다.</p>
+<div class="flow"><div>원문<br>"영화가 정말 재밌었다!!!"</div><div>정규화<br>기호·반복 정리</div><div class="hl">토큰화<br>영화가 | 정말 | 재밌었 | 다!!</div><div>ID 변환<br>[2, 2428, 2404, 2636, 2784, 3]</div><div>패딩·마스크<br>배치로 묶기</div><div>모델<br>임베딩(39일차)</div></div>
+<p>오늘은 이 흐름의 앞부분, 즉 텍스트를 정수 텐서로 만드는 일을 다룬다. 토큰을 어떤 단위로 자르느냐에 따라 어휘 사전의 크기, 시퀀스의 길이, 처음 보는 단어를 다루는 방법이 모두 달라진다. 실습 데이터는 네이버 영화 리뷰 말뭉치(NSMC)에서 뽑은 리뷰 3,000개(긍정 1,500, 부정 1,500)다.</p>
+
+<h2 data-min="15" data-kind="practice">정규화</h2>
+<p>컴퓨터는 글자를 유니코드 코드 포인트(글자마다 붙은 번호)의 열로 저장한다. 한글 음절 11,172자는 U+AC00(가)부터 U+D7A3(힣)까지 순서대로 들어 있고, 번호는 초성 19개 × 중성 21개 × 종성 28가지(받침 없음 포함)의 조합으로 정해진다.</p>
+<p>$$\text{코드} = \text{0xAC00} + (\text{초성} \times 21 + \text{중성}) \times 28 + \text{종성}$$</p>
+<p>"한"은 초성 ㅎ(18번), 중성 ㅏ(0번), 종성 ㄴ(4번)이므로 0xAC00 + (18 × 21 + 0) × 28 + 4 = 0xD55C다. 그런데 같은 "한"을 자모 세 개(ᄒ, ᅡ, ᆫ)를 이어 쓴 열로도 표현할 수 있다. 화면에는 똑같이 보이지만 컴퓨터에는 다른 문자열이다. 완성형 음절로 맞추는 것을 NFC, 자모로 풀어 쓰는 것을 NFD라 한다. macOS의 파일 이름처럼 NFD로 저장된 텍스트가 섞이면 같은 단어가 서로 다른 토큰이 된다. 이렇게 같은 글자의 여러 표현을 한 가지로 맞추는 일을 <dfn data-t="unicode-normalization">유니코드 정규화</dfn>라 한다.</p>
+<pre class="run"><code>import re
+import time
+import unicodedata
+from collections import Counter, defaultdict
+import numpy as np
+import matplotlib.pyplot as plt
+
+d = load_data("nsmc_small")
+texts, labels = d["text"], d["y"]
+print(len(texts), "개 리뷰,  긍정 비율", labels.mean())
+for t, y in zip(texts[:4], labels[:4]):
+    print("긍정" if y else "부정", "|", t)
+
+s = "한국어"
+nfd = unicodedata.normalize("NFD", s)                    # 자모로 풀어 쓰기
+print(s, len(s), [hex(ord(c)) for c in s])
+print(nfd, len(nfd), [hex(ord(c)) for c in nfd])
+nfc = unicodedata.normalize("NFC", nfd)                  # 다시 완성형으로
+print("같은 문자열인가:", s == nfd, "  NFC로 맞춘 뒤:", s == nfc)
+</code></pre>
+<p>유니코드 정규화 외에도 과제에 따라 텍스트를 정리한다. 영어는 소문자로 바꾸고, 리뷰처럼 구어체 텍스트는 "ㅋㅋㅋㅋㅋ"와 "ㅋㅋ"처럼 반복 길이만 다른 표현을 하나로 줄이며, 공백을 정리한다. 다만 정규화는 정보를 지우는 일이기도 하다. 아래 함수는 한글, 영문, 숫자, 몇 가지 문장 부호만 남기는데, 그 결과 하트 기호나 "^^" 같은 감정 표현과 한자도 함께 사라진다. 감성 분류라면 이런 기호가 쓸모 있는 단서일 수 있다. 무엇을 지울지는 과제를 보고 정한다.</p>
+<pre class="run"><code>def normalize(t):
+    t = unicodedata.normalize("NFC", t).lower()
+    t = re.sub(r"(.)\1{2,}", r"\1\1", t)                 # 같은 글자 3번 이상 → 2번
+    t = re.sub(r"[^가-힣ㄱ-ㅎㅏ-ㅣa-z0-9?!.,\s]", " ", t)    # 그 밖의 기호는 공백으로
+    return re.sub(r"\s+", " ", t).strip()                # 공백 정리
+
+norm = [normalize(t) for t in texts]
+for i in (3, 46, 65, 140):
+    print(texts[i], "\n  →", norm[i])
+</code></pre>
+
+<h2 data-min="15" data-kind="concept">문자 단위와 단어 단위</h2>
+<p>가장 단순한 두 방법은 글자 하나를 토큰으로 삼는 것과 띄어쓰기로 나눈 단어를 토큰으로 삼는 것이다. 문자 단위는 어휘 사전이 작고 처음 보는 단어가 거의 없지만 시퀀스가 길고, 토큰 하나에 담긴 뜻이 적다. 단어 단위는 시퀀스가 짧고 토큰마다 뜻이 분명하지만 어휘 사전이 매우 커진다. 사전에 없는 단어를 <dfn data-t="oov">미등록 단어</dfn>(OOV)라 하며, 단어 단위에서는 이것을 모두 &lt;unk&gt; 같은 토큰 하나로 뭉갤 수밖에 없다.</p>
+<p>한국어는 단어 단위가 특히 불리하다. 띄어쓰기 단위(어절)가 체언에 조사가, 어간에 어미가 붙은 형태라서 "영화", "영화가", "영화는", "영화를", "영화도"가 모두 다른 단어가 된다. 전통적인 한국어 처리는 형태소 분석기(Mecab-ko, Kiwi 등)로 "영화/명사 + 가/조사"처럼 먼저 쪼갰다. 다음 절의 서브워드 방법은 이런 분할을 데이터의 빈도로부터 배운다.</p>
+<pre class="run"><code>chars = Counter(c for t in norm for c in t.replace(" ", ""))
+words = Counter(w for t in norm for w in t.split())
+once = sum(1 for n in words.values() if n == 1)
+print(f"글자 종류 {len(chars):,}개,  단어 종류 {len(words):,}개 "
+      f"(전체 단어 {sum(words.values()):,}개)")
+len_c = np.mean([len(t.replace(" ", "")) for t in norm])
+len_w = np.mean([len(t.split()) for t in norm])
+print(f"리뷰당 평균 길이: 글자 {len_c:.1f}개, 단어 {len_w:.1f}개")
+print(f"한 번만 나온 단어: {once:,}개 ({once / len(words):.0%})")
+print("가장 흔한 단어:", [w for w, _ in words.most_common(12)])
+
+plt.figure(figsize=(5.5, 3.6))
+for cnt, name in ((words, "단어"), (chars, "글자")):
+    f = np.sort(np.array(list(cnt.values())))[::-1]
+    plt.loglog(np.arange(1, len(f) + 1), f, label=name)
+r = np.arange(1, 10001)
+plt.loglog(r, 1500 / r, "k--", lw=1, label="1500 / 순위")
+plt.xlabel("순위")
+plt.ylabel("빈도")
+plt.legend()
+plt.show()
+</code></pre>
+<p>빈도를 순위에 대해 로그-로그 눈금으로 그리면 단어는 거의 직선(기울기 −1)이 된다. 단어의 빈도가 순위에 반비례한다는 <dfn data-t="zipf">지프의 법칙</dfn>이다. 몇몇 단어가 말뭉치의 큰 몫을 차지하고, 나머지 대부분은 한두 번 나온다. 단어의 84%가 한 번만 나왔다는 것은 데이터를 더 모아도 처음 보는 단어가 계속 나온다는 뜻이다. 실제로 앞 2,500개 리뷰로 사전을 만들고 뒤 500개 리뷰에서 재 보자.</p>
+<pre class="run"><code>train, test = norm[:2500], norm[2500:]
+wc = Counter(w for t in train for w in t.split())
+test_words = [w for t in test for w in t.split()]
+for size in (1000, 5000, len(wc)):
+    vocab = {w for w, _ in wc.most_common(size)}
+    oov = np.mean([w not in vocab for w in test_words])
+    print(f"단어 사전 {size:6,}개: 평가 리뷰의 단어 중 사전에 없는 비율 {oov:.1%}")
+cc = Counter(c for t in train for c in t.replace(" ", ""))
+test_chars = [c for t in test for c in t.replace(" ", "")]
+print(f"글자 사전 {len(cc):6,}개: 평가 리뷰의 글자 중 사전에 없는 비율 "
+      f"{np.mean([c not in cc for c in test_chars]):.1%}")
+</code></pre>
+<p>학습 리뷰의 단어를 전부 사전에 넣어도 평가 리뷰 단어의 절반 이상이 사전에 없다. 글자 사전은 1,200개 남짓으로 평가 글자의 99.5%를 덮는다. 둘 사이의 절충이 서브워드다.</p>
+
+<h2 data-min="25" data-kind="concept">서브워드와 BPE</h2>
+<p><dfn data-t="subword">서브워드</dfn> 토큰화는 자주 나오는 단어는 통째로 하나의 토큰으로, 드문 단어는 자주 나오는 조각 여러 개로 나타낸다. 어휘 크기를 수천~수만 개로 정해 두면 흔한 표현은 짧게, 처음 보는 단어도 아는 조각의 조합으로 나타낼 수 있다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 196" width="640" role="img" aria-label="같은 문장을 글자, BPE, 단어 단위로 토큰화한 결과 비교">
+  <g font-size="12.5">
+  <text x="12" y="38" class="s-tx" font-weight="600">글자</text>
+  <text x="12" y="56" class="s-txm" font-size="11">어휘 약 2,400</text>
+  <g font-size="13">
+  <rect x="104" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="121" y="41" text-anchor="middle" class="s-tx">영</text>
+  <rect x="142" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="159" y="41" text-anchor="middle" class="s-tx">화</text>
+  <rect x="180" y="22" width="42" height="28" rx="5" class="s-f" stroke-width="1"/><text x="201" y="41" text-anchor="middle" class="s-tx">가⌟</text>
+  <rect x="226" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="243" y="41" text-anchor="middle" class="s-tx">정</text>
+  <rect x="264" y="22" width="42" height="28" rx="5" class="s-f" stroke-width="1"/><text x="285" y="41" text-anchor="middle" class="s-tx">말⌟</text>
+  <rect x="310" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="327" y="41" text-anchor="middle" class="s-tx">재</text>
+  <rect x="348" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="365" y="41" text-anchor="middle" class="s-tx">밌</text>
+  <rect x="386" y="22" width="34" height="28" rx="5" class="s-f" stroke-width="1"/><text x="403" y="41" text-anchor="middle" class="s-tx">었</text>
+  <rect x="424" y="22" width="42" height="28" rx="5" class="s-f" stroke-width="1"/><text x="445" y="41" text-anchor="middle" class="s-tx">다⌟</text>
+  </g>
+  <text x="628" y="41" text-anchor="end" class="s-tx">토큰 9개</text>
+  <text x="12" y="98" class="s-tx" font-weight="600">BPE</text>
+  <text x="12" y="116" class="s-txm" font-size="11">어휘 약 3,400</text>
+  <g font-size="13">
+  <rect x="104" y="82" width="72" height="28" rx="5" class="s-acs" stroke-width="1.2"/><text x="140" y="101" text-anchor="middle" class="s-tx">영화가⌟</text>
+  <rect x="180" y="82" width="58" height="28" rx="5" class="s-acs" stroke-width="1.2"/><text x="209" y="101" text-anchor="middle" class="s-tx">정말⌟</text>
+  <rect x="242" y="82" width="66" height="28" rx="5" class="s-acs" stroke-width="1.2"/><text x="275" y="101" text-anchor="middle" class="s-tx">재밌었</text>
+  <rect x="312" y="82" width="42" height="28" rx="5" class="s-acs" stroke-width="1.2"/><text x="333" y="101" text-anchor="middle" class="s-tx">다⌟</text>
+  </g>
+  <text x="628" y="101" text-anchor="end" class="s-tx">토큰 4개</text>
+  <text x="12" y="158" class="s-tx" font-weight="600">단어</text>
+  <text x="12" y="176" class="s-txm" font-size="11">어휘 약 10,000</text>
+  <g font-size="13">
+  <rect x="104" y="142" width="72" height="28" rx="5" class="s-f2" stroke-width="1"/><text x="140" y="161" text-anchor="middle" class="s-tx">영화가</text>
+  <rect x="180" y="142" width="58" height="28" rx="5" class="s-f2" stroke-width="1"/><text x="209" y="161" text-anchor="middle" class="s-tx">정말</text>
+  <rect x="242" y="142" width="88" height="28" rx="5" class="s-f2" stroke-width="1"/><text x="286" y="161" text-anchor="middle" class="s-tx">재밌었다</text>
+  </g>
+  <text x="628" y="161" text-anchor="end" class="s-tx">토큰 3개</text>
+  <text x="628" y="181" text-anchor="end" class="s-redf" font-size="11">평가 단어의 55%가 사전에 없음</text>
+  </g>
+</svg>
+<figcaption>"영화가 정말 재밌었다"를 세 방법으로 토큰화한 결과. 어휘 크기는 리뷰 2,500개로 만든 사전 기준이고, BPE는 1,000번 병합한 결과다. ⌟는 단어의 끝을 표시한다.</figcaption>
+</figure>
+<p><dfn data-t="bpe">BPE</dfn>(byte pair encoding)는 원래 1994년의 데이터 압축 기법이며, Sennrich 등(2016)이 신경망 번역의 토큰화에 처음 썼다. 어휘를 만드는 학습 단계는 다음과 같다.</p>
+<ol class="steps">
+  <li><b>글자로 쪼개기.</b> 말뭉치의 단어를 세고, 각 단어를 글자의 열로 쪼갠다. 마지막 글자에는 단어 끝 표시(⌟)를 붙여 "다"(단어 중간)와 "다⌟"(단어 끝)를 구별한다. 이것이 처음의 어휘다.</li>
+  <li><b>쌍 세기.</b> 모든 단어에서 나란히 붙은 두 토큰의 쌍을 세되, 단어의 출현 횟수를 곱해 더한다.</li>
+  <li><b>병합.</b> 가장 흔한 쌍을 하나의 새 토큰으로 합치고, 이 병합 규칙을 목록에 추가한다.</li>
+  <li><b>반복.</b> 정한 횟수(= 목표 어휘 크기 − 처음 어휘 크기)만큼 2~3을 반복한다.</li>
+</ol>
+<div class="box ex" data-title="BPE 병합 손으로 따라가기"><p>말뭉치: low ×5, lower ×2, newest ×6, widest ×3. 처음 분할은 l o w⌟, l o w e r⌟, n e w e s t⌟, w i d e s t⌟이다.</p>
+<table>
+  <thead><tr><th>병합</th><th>가장 흔한 쌍 (횟수)</th><th>병합 후 분할</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>e + s (6 + 3 = 9)</td><td>n e w es t⌟,  w i d es t⌟</td></tr>
+    <tr><td>2</td><td>es + t⌟ (9)</td><td>n e w est⌟,  w i d est⌟</td></tr>
+    <tr><td>3</td><td>l + o (5 + 2 = 7)</td><td>lo w⌟,  lo w e r⌟</td></tr>
+    <tr><td>4</td><td>n + e (6)</td><td>ne w est⌟</td></tr>
+    <tr><td>5</td><td>ne + w (6)</td><td>new est⌟</td></tr>
+    <tr><td>6</td><td>new + est⌟ (6)</td><td>newest⌟</td></tr>
+    <tr><td>7</td><td>lo + w⌟ (5)</td><td>low⌟</td></tr>
+  </tbody>
+</table>
+<p>1번 병합에서 e + s와 s + t⌟가 9로 같았다. 동점이면 먼저 센 쌍을 고른다. 7번 병합 뒤에 처음 보는 단어 lowest를 토큰화하면 l o w e s t⌟ → (규칙 1) l o w es t⌟ → (규칙 2) l o w est⌟ → (규칙 3) lo w est⌟가 되어 토큰 3개로 나타난다. lo + w⌟ 규칙은 w 뒤에 단어 끝이 올 때만 쓰이므로 적용되지 않는다.</p></div>
+<div class="viz-mount" data-viz="bpe"></div>
+<p>새 텍스트를 토큰화할 때는 단어를 글자로 쪼갠 뒤 학습한 병합 규칙을 배운 순서대로 적용한다. 지금 분할에서 적용할 수 있는 규칙 중 가장 먼저 배운 것을 하나 적용하고, 더 적용할 규칙이 없을 때까지 반복한다. 학습 때와 같은 순서로 합치므로 학습 말뭉치의 단어는 학습 때와 똑같이 쪼개진다.</p>
+
+<h2 data-min="20" data-kind="practice">BPE 구현</h2>
+<p>쌍의 빈도를 매번 처음부터 세면 병합 한 번에 말뭉치 전체를 훑어야 한다. 아래 구현은 쌍마다 그 쌍이 든 단어 번호를 기억해 두고, 병합할 때 해당 단어만 고치면서 빈도를 갱신한다. 학습 리뷰 2,500개로 1,000번 병합한다.</p>
+<pre class="run"><code>def merge_word(w, pair):
+    """토큰 목록 w에서 pair가 나란히 나오는 곳을 하나로 합친다."""
+    a, b = pair
+    out, i = [], 0
+    while i &lt; len(w):
+        if i + 1 &lt; len(w) and w[i] == a and w[i + 1] == b:
+            out.append(a + b)
+            i += 2
+        else:
+            out.append(w[i])
+            i += 1
+    return out
+
+def train_bpe(texts, n_merges):
+    wc = Counter(w for t in texts for w in t.split())
+    words = [list(w[:-1]) + [w[-1] + "⌟"] for w in wc]      # 글자 + 단어 끝 표시
+    freq = list(wc.values())
+    stats, where = Counter(), defaultdict(set)               # 쌍의 빈도, 쌍이 든 단어
+    for i, w in enumerate(words):
+        for p in zip(w, w[1:]):
+            stats[p] += freq[i]
+            where[p].add(i)
+    merges = []
+    for _ in range(n_merges):
+        best = max(stats, key=stats.get)                     # 가장 흔한 쌍
+        if stats[best] &lt; 2:
+            break
+        merges.append(best)
+        for i in where.pop(best):                            # 해당 단어만 고친다
+            w, n = words[i], freq[i]
+            for p in zip(w, w[1:]):
+                stats[p] -= n
+            words[i] = w = merge_word(w, best)
+            for p in zip(w, w[1:]):
+                stats[p] += n
+                where[p].add(i)
+        del stats[best]
+    return merges
+
+t0 = time.perf_counter()
+merges = train_bpe(train, 1000)
+print(f"병합 {len(merges)}번 학습 ({time.perf_counter() - t0:.1f}초)")
+print("처음 30개:", " ".join(a + b for a, b in merges[:30]))
+</code></pre>
+<p>처음 병합된 쌍은 말줄임표(..)와 "영화", "재미", "정말", "너무"처럼 리뷰에 흔한 표현이다. 이제 학습한 규칙을 배운 순서대로 적용하는 토큰화 함수와, 토큰을 이어 붙여 원문으로 되돌리는 함수를 만든다.</p>
+<pre class="run"><code>ranks = {p: r for r, p in enumerate(merges)}                 # 병합 순서 = 우선순위
+
+def encode_word(w, ranks):
+    toks = list(w[:-1]) + [w[-1] + "⌟"]
+    while len(toks) &gt; 1:
+        cand = [(ranks.get(p, len(ranks)), i)                 # (규칙 순위, 위치)
+                for i, p in enumerate(zip(toks, toks[1:]))]
+        r, i = min(cand)                                     # 가장 먼저 배운 규칙
+        if r == len(ranks):                                  # 적용할 규칙이 없다
+            break
+        toks[i:i + 2] = [toks[i] + toks[i + 1]]
+    return toks
+
+def bpe_encode(t, ranks):
+    return [tok for w in t.split() for tok in encode_word(w, ranks)]
+
+def bpe_decode(toks):
+    return "".join(toks).replace("⌟", " ").strip()
+
+for t in ["영화가 정말 재밌었다", "스토리가 너무 지루했다", test[2], test[5]]:
+    toks = bpe_encode(normalize(t), ranks)
+    print(" | ".join(toks), "  →", bpe_decode(toks))
+enc = [bpe_encode(t, ranks) for t in test]
+print("왕복 일치:", all(bpe_decode(e) == t for e, t in zip(enc, test)))
+n_char = np.mean([len(t.replace(" ", "")) for t in test])
+n_bpe = np.mean([len(e) for e in enc])
+n_word = np.mean([len(t.split()) for t in test])
+print(f"리뷰당 평균 토큰 수: 글자 {n_char:.1f}, BPE {n_bpe:.1f}, 단어 {n_word:.1f}")
+</code></pre>
+<p>자주 나온 "영화가", "정말"은 토큰 하나가 되고, "재밌었다"는 "재밌었 + 다⌟"처럼 어간 쪽과 어미 쪽으로 나뉜다. 학습 말뭉치에 드물었던 이름이나 신조어는 글자 단위까지 쪼개지지만 미등록 토큰이 되지는 않는다. BPE 토큰 수는 글자와 단어 사이에 있고, 병합을 늘릴수록 단어 쪽으로 다가간다. 이 맞바꿈은 미니 프로젝트에서 잰다.</p>
+
+<h2 data-min="10" data-kind="concept">실제로 쓰이는 토크나이저</h2>
+<p>현대 언어 모델의 토크나이저는 모두 서브워드 방식이지만 기본 단위와 병합 기준이 조금씩 다르다.</p>
+<table>
+  <thead><tr><th>방법</th><th>기본 단위</th><th>어휘를 만드는 방법</th><th>쓰는 모델 (어휘 크기)</th></tr></thead>
+  <tbody>
+    <tr><td>BPE</td><td>글자</td><td>가장 흔한 쌍을 병합</td><td>초기 신경망 번역</td></tr>
+    <tr><td>바이트 수준 BPE</td><td>UTF-8 바이트 256개</td><td>가장 흔한 쌍을 병합</td><td>GPT-2 (50,257), Llama 3 (128,256)</td></tr>
+    <tr><td><dfn data-t="wordpiece">WordPiece</dfn></td><td>글자</td><td>말뭉치의 우도를 가장 많이 높이는 쌍을 병합</td><td>BERT (영어 30,522)</td></tr>
+    <tr><td>유니그램 언어 모델</td><td>글자</td><td>큰 후보 집합에서 시작해 우도를 적게 떨어뜨리는 토큰부터 제거</td><td>T5 (32,000)</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>바이트 수준 BPE.</b> 글자 대신 UTF-8 바이트에서 시작하므로 기본 어휘가 256개뿐이고, 어떤 문자열이든 미등록 토큰 없이 나타낸다. 한글 음절은 UTF-8로 3바이트라, 학습 말뭉치에 드물었던 음절은 바이트 2~3개로 쪼개진다. 영어 위주로 학습한 토크나이저가 한국어 문장에 훨씬 많은 토큰을 쓰는 이유다. 토큰 수는 계산 비용과 문맥 길이를 차지하므로 다국어 모델은 어휘를 키운다.</li>
+  <li><b>WordPiece.</b> 쌍의 빈도 대신 $\dfrac{\text{count}(ab)}{\text{count}(a)\,\text{count}(b)}$처럼 따로 나올 때보다 붙어 나오는 경향이 큰 쌍을 먼저 합친다. 단어 중간 조각에 ##를 붙여 표시한다(예: play, ##ing).</li>
+  <li><b>SentencePiece</b>(Kudo &amp; Richardson, 2018). BPE와 유니그램 방법을 구현한 라이브러리다. 공백도 ▁라는 글자로 보고 원문에서 바로 학습하므로 띄어쓰기가 없는 언어에도 그대로 쓴다. T5, Llama 2 등이 사용한다.</li>
+</ul>
+
+<h2 data-min="20" data-kind="practice">어휘 사전, 패딩, 마스크</h2>
+<p>토큰을 정수로 바꾸려면 토큰 → 번호 표(stoi)와 번호 → 토큰 표(itos)가 필요하다. 이때 텍스트에는 없지만 처리에 필요한 <dfn data-t="special-token">특수 토큰</dfn>을 앞 번호에 넣는다. &lt;pad&gt;(빈칸 채우기), &lt;unk&gt;(사전에 없는 토큰), &lt;bos&gt;·&lt;eos&gt;(시퀀스의 시작과 끝)가 기본이고, BERT는 [CLS](문장 전체 표현), [SEP](문장 구분), [MASK](가린 토큰)를 쓴다.</p>
+<pre class="run"><code>SPECIAL = ["&lt;pad&gt;", "&lt;unk&gt;", "&lt;bos&gt;", "&lt;eos&gt;"]
+base = sorted(cc)                                            # 학습 리뷰의 글자
+pieces = base + [c + "⌟" for c in base] + [a + b for a, b in merges]
+itos = SPECIAL + list(dict.fromkeys(pieces))                 # 중복 제거, 순서 유지
+stoi = {s: i for i, s in enumerate(itos)}
+print("어휘 크기", len(itos))
+
+def to_ids(t):
+    toks = bpe_encode(normalize(t), ranks)
+    unk = stoi["&lt;unk&gt;"]
+    return [stoi["&lt;bos&gt;"]] + [stoi.get(s, unk) for s in toks] + [stoi["&lt;eos&gt;"]]
+
+ids = to_ids("영화가 정말 재밌었다!!!")
+print(ids, "→", [itos[i] for i in ids])
+</code></pre>
+<p>미니배치는 직사각형 텐서여야 하는데 리뷰마다 토큰 수가 다르다. 그래서 배치에서 가장 긴 시퀀스에 맞춰 짧은 시퀀스 뒤를 <dfn data-t="padding-token">패딩 토큰</dfn>(&lt;pad&gt;, 번호 0)으로 채운다. 채운 칸은 아무 뜻이 없으므로 계산에서 빼야 한다. 어느 칸이 실제 토큰인지 표시한 불리언 배열이 <dfn data-t="mask">마스크</dfn>다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 200" width="640" role="img" aria-label="길이가 다른 세 시퀀스를 패딩으로 같은 길이로 맞추고 마스크를 만드는 과정">
+  <g font-size="12">
+  <text x="168" y="18" text-anchor="middle" class="s-txm">토큰 ID (뒤를 0으로 채움)</text>
+  <text x="508" y="18" text-anchor="middle" class="s-txm">마스크 (실제 토큰 = 1)</text>
+  <g font-family="JetBrains Mono, monospace" font-size="12">
+  <rect x="24" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="42" y="50" text-anchor="middle" class="s-tx">2</text>
+  <rect x="60" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="78" y="50" text-anchor="middle" class="s-tx" font-size="11">2884</text>
+  <rect x="96" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="114" y="50" text-anchor="middle" class="s-tx">3</text>
+  <rect x="132" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="150" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="168" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="186" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="204" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="222" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="240" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="258" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="24" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="42" y="90" text-anchor="middle" class="s-tx">2</text>
+  <rect x="60" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="78" y="90" text-anchor="middle" class="s-tx" font-size="11">2637</text>
+  <rect x="96" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="114" y="90" text-anchor="middle" class="s-tx" font-size="11">2412</text>
+  <rect x="132" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="150" y="90" text-anchor="middle" class="s-tx" font-size="11">1462</text>
+  <rect x="168" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="186" y="90" text-anchor="middle" class="s-tx">3</text>
+  <rect x="204" y="70" width="36" height="30" class="s-f" stroke-width="1"/><text x="222" y="90" text-anchor="middle" class="s-txm">0</text>
+  <rect x="240" y="70" width="36" height="30" class="s-f" stroke-width="1"/><text x="258" y="90" text-anchor="middle" class="s-txm">0</text>
+  <rect x="24" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="42" y="130" text-anchor="middle" class="s-tx">2</text>
+  <rect x="60" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="78" y="130" text-anchor="middle" class="s-tx" font-size="11">3046</text>
+  <rect x="96" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="114" y="130" text-anchor="middle" class="s-tx" font-size="11">2409</text>
+  <rect x="132" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="150" y="130" text-anchor="middle" class="s-tx" font-size="11">2422</text>
+  <rect x="168" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="186" y="130" text-anchor="middle" class="s-tx" font-size="11">2862</text>
+  <rect x="204" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="222" y="130" text-anchor="middle" class="s-tx" font-size="11">2485</text>
+  <rect x="240" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="258" y="130" text-anchor="middle" class="s-tx">3</text>
+  </g>
+  <path d="M296 85 h60" class="s-mu" stroke-width="1.4"/><path d="M356 85 l-7 -4 v8 z" class="s-mu" stroke-width="1"/>
+  <text x="326" y="76" text-anchor="middle" class="s-txm" font-size="11">ID ≠ 0</text>
+  <g font-family="JetBrains Mono, monospace" font-size="12">
+  <rect x="382" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="400" y="50" text-anchor="middle" class="s-tx">1</text>
+  <rect x="418" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="436" y="50" text-anchor="middle" class="s-tx">1</text>
+  <rect x="454" y="30" width="36" height="30" class="s-acs" stroke-width="1"/><text x="472" y="50" text-anchor="middle" class="s-tx">1</text>
+  <rect x="490" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="508" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="526" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="544" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="562" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="580" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="598" y="30" width="36" height="30" class="s-f" stroke-width="1"/><text x="616" y="50" text-anchor="middle" class="s-txm">0</text>
+  <rect x="382" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="400" y="90" text-anchor="middle" class="s-tx">1</text>
+  <rect x="418" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="436" y="90" text-anchor="middle" class="s-tx">1</text>
+  <rect x="454" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="472" y="90" text-anchor="middle" class="s-tx">1</text>
+  <rect x="490" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="508" y="90" text-anchor="middle" class="s-tx">1</text>
+  <rect x="526" y="70" width="36" height="30" class="s-acs" stroke-width="1"/><text x="544" y="90" text-anchor="middle" class="s-tx">1</text>
+  <rect x="562" y="70" width="36" height="30" class="s-f" stroke-width="1"/><text x="580" y="90" text-anchor="middle" class="s-txm">0</text>
+  <rect x="598" y="70" width="36" height="30" class="s-f" stroke-width="1"/><text x="616" y="90" text-anchor="middle" class="s-txm">0</text>
+  <rect x="382" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="400" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="418" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="436" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="454" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="472" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="490" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="508" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="526" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="544" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="562" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="580" y="130" text-anchor="middle" class="s-tx">1</text>
+  <rect x="598" y="110" width="36" height="30" class="s-acs" stroke-width="1"/><text x="616" y="130" text-anchor="middle" class="s-tx">1</text>
+  </g>
+  <text x="150" y="166" text-anchor="middle" class="s-txm" font-size="11.5">2 = &lt;bos&gt;, 3 = &lt;eos&gt;, 0 = &lt;pad&gt;</text>
+  <text x="508" y="166" text-anchor="middle" class="s-txm" font-size="11.5">평균: (h × 마스크)의 합 ÷ 마스크의 합</text>
+  <text x="320" y="190" text-anchor="middle" class="s-txm" font-size="11.5">배치 3 × 길이 7 중 실제 토큰은 15칸. 나머지 6칸(29%)은 패딩이다.</text>
+  </g>
+</svg>
+<figcaption>"재밌다", "연기가 최고다", "스토리가 너무 지루했다 ㅠㅠ"(토큰 3, 5, 7개)를 길이 7로 맞춘 배치와 그 마스크. 평균, 손실, 어텐션을 계산할 때 마스크가 0인 칸을 뺀다.</figcaption>
+</figure>
+<p>마스크는 다음 자리에서 쓴다.</p>
+<ul>
+  <li><b>평균 풀링.</b> 문장 표현을 토큰 벡터의 평균으로 만들 때 $\sum_t m_t h_t / \sum_t m_t$로 실제 토큰만 평균한다.</li>
+  <li><b>손실.</b> 토큰마다 예측하는 과제(언어 모델 등)에서 패딩 위치의 손실을 뺀다. PyTorch의 <code>F.cross_entropy(..., ignore_index=0)</code>가 이 일을 한다.</li>
+  <li><b>RNN.</b> 뒤에 패딩을 붙이면 마지막 시점의 은닉 상태가 패딩까지 읽은 상태가 된다. 시퀀스마다 실제 마지막 위치의 은닉 상태를 꺼내거나 <code>nn.utils.rnn.pack_padded_sequence</code>로 패딩을 건너뛴다(42일차).</li>
+  <li><b>어텐션.</b> 패딩 위치의 점수를 $-\infty$로 바꿔 아무도 그 위치를 보지 않게 한다(43일차).</li>
+</ul>
+<pre class="run"><code>def pad_batch(seqs, pad_id=0):
+    L = max(len(s) for s in seqs)
+    ids = np.full((len(seqs), L), pad_id)
+    for i, s in enumerate(seqs):
+        ids[i, :len(s)] = s
+    mask = ids != pad_id                                     # 실제 토큰이면 True
+    return ids, mask
+
+sents = ["재밌다", "연기가 최고다", "스토리가 너무 지루했다 ㅠㅠ"]
+ids, mask = pad_batch([to_ids(t) for t in sents])
+print(ids)
+print(mask.astype(int))
+
+E = np.random.default_rng(0).normal(size=(len(itos), 4))   # 토큰마다 4차원 벡터
+h = E[ids]                                                   # (배치, 길이, 4)
+naive = h.mean(axis=1)
+masked = (h * mask[..., None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
+print("패딩까지 평균  :", naive[0].round(2))
+print("마스크 평균    :", masked[0].round(2))
+print("패딩 없이 평균 :", h[0, :mask[0].sum()].mean(axis=0).round(2))
+</code></pre>
+<p>패딩 칸은 계산 낭비이기도 하다. 길이가 제각각인 리뷰를 무작위로 묶으면 배치마다 가장 긴 리뷰에 맞추느라 칸의 상당 부분이 패딩이 된다. 길이가 비슷한 것끼리 묶으면 패딩이 거의 사라진다. 실무에서는 길이별로 묶음(버킷)을 나누고 버킷 안에서 섞어 무작위성을 유지한다. 아주 긴 시퀀스는 최대 길이를 정해 자른다.</p>
+<pre class="run"><code>lens = np.array([len(to_ids(t)) for t in texts])
+
+def pad_ratio(order, B=32):
+    total = real = 0
+    for k in range(0, len(order), B):
+        l = lens[order[k:k + B]]
+        total += l.max() * len(l)
+        real += l.sum()
+    return 1 - real / total
+
+rng = np.random.default_rng(0)
+print(f"무작위 배치: 패딩 비율 {pad_ratio(rng.permutation(len(lens))):.0%}")
+print(f"길이순 배치: 패딩 비율 {pad_ratio(np.argsort(lens)):.0%}")
+print("토큰 수 50%, 90%, 99% 분위수:", np.percentile(lens, [50, 90, 99]))
+</code></pre>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>텍스트 → 정규화 → 토큰화 → 정수 ID → 패딩·마스크 → 모델.</li>
+  <li>정규화는 같은 것을 같게 만들지만 정보도 지운다. 유니코드는 NFC로 맞추고, 나머지 규칙은 과제를 보고 정한다.</li>
+  <li>문자 단위: 어휘가 작고 시퀀스가 길다. 단어 단위: 시퀀스가 짧고 어휘가 크며 미등록 단어가 많다(지프의 법칙, 한국어의 조사·어미).</li>
+  <li>BPE: 글자에서 시작해 가장 흔한 인접 쌍을 반복해서 병합한다. 적용할 때는 배운 순서대로 규칙을 적용한다.</li>
+  <li>바이트 수준 BPE는 미등록 토큰이 없고, WordPiece는 우도 기준으로 병합하며, SentencePiece는 공백까지 원문 그대로 다룬다.</li>
+  <li>패딩으로 길이를 맞추고 마스크로 패딩 칸을 평균·손실·어텐션에서 뺀다. 길이가 비슷한 것끼리 묶으면 낭비가 준다.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"화면에서 똑같이 보이는 두 문자열 \"한\"이 == 비교에서 다르다고 나왔다. 가장 그럴듯한 원인은?","o":["글꼴이 다르다","하나는 완성형 음절(NFC), 하나는 자모 열(NFD)이다","대소문자가 다르다","공백이 들어 있다"],"a":1,"e":"유니코드 정규화로 한쪽 형태(보통 NFC)로 맞춘 뒤 비교한다."},
+ {"q":"한국어 리뷰에서 띄어쓰기 단위 사전의 미등록 단어 비율이 높은 주된 이유는?","o":["한글 음절이 너무 많아서","어절이 체언+조사, 어간+어미의 조합이라 같은 말이 여러 형태로 나타나서","리뷰가 짧아서","띄어쓰기를 안 해서만"],"a":1,"e":"영화, 영화가, 영화는, 영화를이 모두 다른 단어가 된다."},
+ {"q":"지프의 법칙에 따르면 2위 단어의 빈도는 1위 단어 빈도의 약 몇 배인가?","o":["2배","1배","1/2배","1/4배"],"a":2,"e":"빈도가 순위에 반비례한다: f ∝ 1/r."},
+ {"q":"BPE 학습의 한 단계에서 하는 일은?","o":["가장 드문 토큰을 지운다","가장 흔한 인접 토큰 쌍을 새 토큰 하나로 합친다","단어를 무작위로 쪼갠다","단어를 형태소로 분석한다"],"a":1,"e":"합칠 때마다 어휘가 하나 는다."},
+ {"q":"BPE로 새 단어를 토큰화할 때 병합 규칙을 적용하는 순서는?","o":["학습에서 배운 순서대로","새 단어에서 빈도가 높은 순서대로","무작위로","긴 토큰부터"],"a":0,"e":"학습 때와 같은 순서로 합쳐야 같은 분할이 나온다."},
+ {"q":"바이트 수준 BPE의 장점은?","o":["토큰 수가 항상 가장 적다","기본 어휘 256개로 어떤 문자열도 미등록 토큰 없이 나타낸다","한국어에 특히 효율적이다","학습이 필요 없다"],"a":1,"e":"대신 학습 말뭉치에 드문 문자는 바이트 여러 개로 쪼개져 토큰이 많아진다."},
+ {"q":"길이 3과 7인 두 시퀀스를 패딩해 배치를 만들었다. 패딩까지 포함해 평균 풀링하면 생기는 문제는?","o":["문제없다","짧은 시퀀스의 표현이 패딩 벡터 쪽으로 끌려간다","긴 시퀀스만 틀린다","형상 오류가 난다"],"a":1,"e":"마스크로 실제 토큰만 평균해야 한다."},
+ {"q":"패딩 낭비를 줄이는 방법으로 알맞은 것은?","o":["배치 크기를 키운다","길이가 비슷한 시퀀스끼리 묶는다","패딩 토큰 번호를 바꾼다","정규화를 더 한다"],"a":1,"e":"길이별 버킷 안에서 섞으면 무작위성도 유지된다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>"재밌었다"와 "재미있었다"를 1,000번 병합한 BPE로 토큰화하고, 두 표현이 공유하는 토큰이 있는지 확인하라. 단어 단위 사전이라면 두 표현은 어떤 관계인가?
+    <details class="sol"><summary>풀이</summary><p><code>bpe_encode("재밌었다", ranks)</code>는 재밌었 | 다⌟, <code>bpe_encode("재미있었다", ranks)</code>는 재미있었 | 다⌟로 나뉘어 어미 쪽 토큰 다⌟를 공유한다. 단어 단위에서는 두 표현이 서로 관계없는 별개의 번호가 되고, 한쪽이 학습 데이터에 드물면 미등록 단어가 된다. 서브워드는 형태가 비슷한 표현끼리 조각을 공유하게 해 준다.</p></details></li>
+  <li>BPE를 학습한 리뷰 2,500개 안에서 한 번도 나오지 않은 글자는 어떻게 토큰화되는가? <code>to_ids</code>로 "쀍뷁 영화"를 바꿔 보고, 이 문제를 없애는 방법 두 가지를 들라.
+    <details class="sol"><summary>풀이</summary><p>처음 보는 글자는 어떤 병합 규칙에도 걸리지 않아 글자 하나짜리 토큰으로 남고, 사전에 없으므로 &lt;unk&gt;(번호 1)가 된다. 해결책: (1) 바이트 수준 BPE처럼 UTF-8 바이트를 기본 단위로 삼는다. (2) 한글을 자모로 분해(NFD)해 기본 어휘를 자모 수십 개로 만든다. 어느 쪽이든 기본 어휘가 모든 입력을 덮으므로 미등록 토큰이 없다.</p></details></li>
+  <li>배치 크기 32로 무작위로 묶었을 때와 길이순으로 묶었을 때의 패딩 비율을 위 실행 결과에서 읽고, 길이순으로만 묶으면 학습에 어떤 문제가 생길 수 있는지 설명하라.
+    <details class="sol"><summary>풀이</summary><p>길이순으로 묶으면 패딩이 거의 없지만, 매 에폭 배치의 구성이 같고 배치 하나에 비슷한 길이(그래서 비슷한 성격일 수 있는) 리뷰만 모인다. 배치를 길이순으로 차례로 쓰면 학습 초반에는 짧은 리뷰만, 후반에는 긴 리뷰만 보게 되어 미니배치가 데이터 전체의 무작위 표본이라는 가정이 깨진다. 길이별 버킷 안에서 섞고, 만든 배치들의 순서도 섞는다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: BPE 토크나이저 직접 학습</h2>
+<section class="project" data-title="NSMC 리뷰로 BPE 토크나이저를 학습하고 어휘 크기와 시퀀스 길이의 맞바꿈, 감성 단어의 분할을 분석하기" data-min="45">
+<p class="lead">오늘 만든 함수로 BPE 토크나이저를 학습하고, 병합 횟수에 따라 어휘 크기, 리뷰당 토큰 수, 미등록 토큰 비율이 어떻게 변하는지 잰다. 이어서 긍정·부정 리뷰에 치우쳐 나오는 토큰을 찾아 토큰화가 감성 분석(42일차)에 주는 단서를 살핀다.</p>
+<ol class="steps">
+<li><b>병합 횟수와 길이.</b> 2,000번 병합하도록 학습한다. BPE는 같은 순서로 병합하므로 2,000번 학습한 규칙의 앞 $n$개는 $n$번만 학습한 결과와 같다. $n$ = 0, 250, 500, 1000, 2000에 대해 어휘 크기(특수 토큰 제외), 평가 리뷰당 평균 토큰 수, 미등록 토큰 비율을 표로 출력하라.
+<pre class="run"><code>t0 = time.perf_counter()
+merges2k = train_bpe(train, 2000)
+print(f"2,000번 병합 ({time.perf_counter() - t0:.1f}초)")
+base_vocab = set(base) | {c + "⌟" for c in base}
+rows = []
+for n in (0, 250, 500, 1000, 2000):
+    rk = {p: r for r, p in enumerate(merges2k[:n])}
+    vocab = base_vocab | {a + b for a, b in merges2k[:n]}
+    enc = [bpe_encode(t, rk) for t in test]
+    # TODO: 평균 토큰 수와 미등록 토큰(어휘에 없는 토큰) 비율을 구한다
+    avg_len, unk = 0, 0
+    rows.append((n, len(vocab), avg_len, unk))
+    print(f"병합 {n:5d}  어휘 {len(vocab):5d}  "
+          f"평균 토큰 {avg_len:5.1f}  미등록 {unk:.2%}")
+</code></pre></li>
+<li><b>맞바꿈 그래프.</b> 가로축을 어휘 크기, 세로축을 리뷰당 평균 토큰 수로 하여 BPE의 다섯 점을 잇고, 단어 단위(어휘 10,192개, 평균 6.4토큰, 미등록 55%)를 다른 기호로 찍어라.
+<pre class="run"><code>plt.figure(figsize=(5.5, 3.6))
+# TODO: rows로 BPE 곡선을, 단어 단위를 점 하나로 그린다
+plt.xlabel("어휘 크기")
+plt.ylabel("리뷰당 평균 토큰 수")
+plt.show()
+</code></pre></li>
+<li><b>감성 단어의 분할.</b> 감성을 나타내는 표현을 2,000번 병합한 규칙으로 토큰화해 출력하라. 활용형이 달라도 공유하는 토큰이 있는지 본다.
+<pre class="run"><code>rk2k = {p: r for r, p in enumerate(merges2k)}
+probe = ("재밌다 재밌었다 재미있다 재미없다 재미없었다 최고 최고였다 "
+         "최악 지루하다 지루했다 감동 감동적 아깝다 쓰레기").split()
+for w in probe:
+    print(f"{w:6s} → {' | '.join(bpe_encode(w, rk2k))}")
+</code></pre></li>
+<li><b>감성에 치우친 토큰.</b> 학습 리뷰를 토큰화하고, 토큰마다 긍정 리뷰와 부정 리뷰에서 나온 횟수를 센다. 20번 이상 나온 토큰 중 $\log\frac{\text{긍정 횟수} + 1}{\text{부정 횟수} + 1}$이 가장 큰 10개와 가장 작은 10개를 출력하라.
+<pre class="run"><code>pos, neg = Counter(), Counter()
+for t, y in zip(train, labels[:2500]):
+    # TODO: t를 토큰화해 y에 따라 pos 또는 neg에 더한다
+    pass
+score = {}
+# TODO: 20번 이상 나온 토큰의 로그 비율을 score에 넣는다
+top = sorted(score, key=score.get)
+print("부정 쪽:", top[:10])
+print("긍정 쪽:", top[-10:][::-1])
+</code></pre></li>
+<li><b>(도전) 자모 단위 BPE.</b> 텍스트를 NFD로 풀어 자모의 열로 만든 뒤 같은 방법으로 학습하면 기본 어휘가 자모 수십 개가 된다. 2,000번 병합해 평가 리뷰의 미등록 토큰 비율과 평균 토큰 수를 음절 단위 BPE와 비교하라.</li>
+</ol>
+<details class="sol"><summary>참고 답안</summary>
+<pre><code class="language-python"># 1. 표
+for n in (0, 250, 500, 1000, 2000):
+    rk = {p: r for r, p in enumerate(merges2k[:n])}
+    vocab = base_vocab | {a + b for a, b in merges2k[:n]}
+    enc = [bpe_encode(t, rk) for t in test]
+    toks = [s for e in enc for s in e]
+    avg_len = np.mean([len(e) for e in enc])
+    unk = np.mean([s not in vocab for s in toks])
+    rows.append((n, len(vocab), avg_len, unk))
+
+# 2. 그래프
+r = np.array(rows)
+plt.plot(r[:, 1], r[:, 2], "o-", label="BPE (병합 0~2000)")
+plt.plot(len(wc), np.mean([len(t.split()) for t in test]), "s", label="단어 단위")
+plt.legend()
+
+# 4. 치우친 토큰
+for t, y in zip(train, labels[:2500]):
+    (pos if y == 1 else neg).update(bpe_encode(t, rk2k))
+score = {s: np.log((pos[s] + 1) / (neg[s] + 1))
+         for s in pos.keys() | neg.keys() if pos[s] + neg[s] &gt;= 20}
+
+# 5. 자모 단위
+jtrain = [unicodedata.normalize("NFD", t) for t in train]
+jtest = [unicodedata.normalize("NFD", t) for t in test]
+jmerges = train_bpe(jtrain, 2000)
+jrk = {p: r for r, p in enumerate(jmerges)}
+jbase = {c for t in jtrain for c in t.replace(" ", "")}
+jvocab = jbase | {c + "⌟" for c in jbase} | {a + b for a, b in jmerges}
+jenc = [bpe_encode(t, jrk) for t in jtest]
+print(np.mean([len(e) for e in jenc]), np.mean([s not in jvocab for e in jenc for s in e]))</code></pre>
+<p>검증 실행 결과(학습 리뷰 2,500개, 평가 리뷰 500개):</p>
+<table>
+  <thead><tr><th>토큰화</th><th>어휘 크기</th><th>리뷰당 평균 토큰</th><th>미등록 토큰</th></tr></thead>
+  <tbody>
+    <tr><td>BPE 병합 0번 (글자 단위)</td><td>2,394</td><td>23.1</td><td>0.49%</td></tr>
+    <tr><td>BPE 병합 250번</td><td>2,644</td><td>18.7</td><td>0.60%</td></tr>
+    <tr><td>BPE 병합 500번</td><td>2,894</td><td>17.5</td><td>0.64%</td></tr>
+    <tr><td>BPE 병합 1,000번</td><td>3,394</td><td>16.3</td><td>0.69%</td></tr>
+    <tr><td>BPE 병합 2,000번</td><td>4,394</td><td>15.3</td><td>0.73%</td></tr>
+    <tr><td>단어 단위</td><td>10,192</td><td>6.4</td><td>54.6%</td></tr>
+    <tr><td>자모 BPE 병합 2,000번</td><td>2,246</td><td>17.2</td><td>0.05%</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>줄어드는 폭.</b> 처음 250번의 병합이 토큰 수를 23.1에서 18.7로 19% 줄이고, 그 뒤로는 병합 수를 두 배로 늘려도 1개 남짓씩 준다. 흔한 쌍부터 합치므로 뒤의 병합일수록 줄이는 토큰이 적다.</li>
+  <li><b>미등록 비율이 오르는 이유.</b> 미등록 토큰은 평가 리뷰에만 나온 음절(흉, 팡 등)이다. 어떤 병합 규칙에도 걸리지 않아 개수는 그대로인데 전체 토큰 수가 줄어 비율이 0.49%에서 0.73%로 오른다.</li>
+  <li><b>감성 단어.</b> 재밌다⌟, 재미없다⌟, 최악⌟, 쓰레기⌟는 토큰 하나이고, 재미없었다는 재미없 | 었 | 다⌟, 최고였다는 최고 | 였 | 다⌟처럼 감성을 담은 어간 쪽 토큰과 어미 쪽 토큰으로 나뉜다.</li>
+  <li><b>치우친 토큰.</b> 부정 쪽은 쓰레기(긍정 0번, 부정 33번), ㅡㅡ⌟, 재미도⌟("재미도 없고"), 재미없, 돈("돈 아깝다"), 지루, 긍정 쪽은 최고(42번 대 2번), 봐도⌟, 감동, 재밌, 사랑, ㅎㅎ⌟였다. 토큰 수준의 빈도만으로도 감성의 단서가 상당히 보인다. 42일차에 이 단서로 분류기를 만든다.</li>
+  <li><b>자모 BPE.</b> 기본 어휘가 123개(자모, 영문자, 숫자, 기호)이고, 미등록 토큰은 학습 리뷰에 없던 영문자 w와 낱자 ㅂ, ㅆ뿐이다. 2,000번 병합한 어휘 2,246개로 리뷰당 17.2토큰이 되어, 어휘 크기가 비슷한 음절 단위(2,394개, 23.1토큰)보다 짧다. 음절 단위는 드문 음절 하나하나에 어휘 자리를 쓰지만 자모 단위는 자주 쓰이는 음절과 조각에만 자리를 쓰기 때문이다.</li>
+</ul>
+</details>
+</section>

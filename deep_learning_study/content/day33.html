@@ -1,0 +1,359 @@
+<ul class="goals">
+  <li>층을 깊게 쌓으면 학습 오차가 오히려 커지는 성능 저하 문제를 과적합과 구별해 설명할 수 있다.</li>
+  <li>잔차 연결이 최적화를 쉽게 하는 이유를 항등 함수 학습과 기울기 흐름의 두 관점에서 설명할 수 있다.</li>
+  <li>기본 블록, 사영 지름길, 병목 블록을 구현하고 ResNet-18/50의 구조를 읽을 수 있다.</li>
+  <li>깊이별 분리 합성곱 등 현대 CNN의 효율화 기법을 계산량으로 비교할 수 있다.</li>
+  <li>CIFAR-10에서 평범한 망과 ResNet을 직접 학습해 성능 저하 문제와 그 해결을 확인할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">더 깊게 쌓으면 더 좋아지는가</h2>
+<p>32일차의 흐름(LeNet 5층 → AlexNet 8층 → VGG 19층)은 "깊을수록 좋다"를 보여 준다. 그렇다면 층을 계속 쌓기만 하면 될까? 24, 25일차에서 본 기울기 소실은 He 초기화와 배치 정규화로 상당 부분 해결되었다. 그런데도 2015년 He 등은 이상한 현상을 보고했다. 배치 정규화를 쓴 평범한 망(합성곱을 쌓기만 한 망)에서 56층이 20층보다 <b>학습 오차</b>도 테스트 오차도 컸다. 이것을 <dfn data-t="degradation">성능 저하 문제</dfn>라 한다.</p>
+<div class="box warn" data-title="과적합이 아니다"><p>과적합이라면 큰 모델의 학습 오차는 더 작아야 한다. 학습 데이터를 더 잘 외울 수 있기 때문이다. 56층 망의 학습 오차가 20층보다 크다는 것은, 56층 망이 표현할 수 있는 함수가 더 많은데도 최적화가 그런 해를 찾지 못한다는 뜻이다. 실제로 20층 망의 가중치를 복사하고 나머지 36층을 항등 함수로 만들면 56층 망도 20층 망과 똑같은 함수가 된다. 해가 존재하는데 찾지 못하는 것이다.</p></div>
+
+<h2 data-min="25" data-kind="concept">잔차 연결</h2>
+<p>He 등의 해결책은 블록이 원하는 함수 $H(x)$를 직접 배우는 대신, 입력과의 차이(잔차) $F(x) = H(x) - x$를 배우게 하는 것이다. 블록의 출력을 $F(x) + x$로 만든다. 입력을 그대로 출력에 더해 주는 이 길이 <dfn data-t="residual-connection">잔차 연결</dfn>(지름길 연결)이다. 이렇게 만든 신경망이 <dfn data-t="resnet">ResNet</dfn>이다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 260" width="640" role="img" aria-label="평범한 블록과 잔차 블록 비교">
+  <g font-size="12">
+  <g transform="translate(60,0)">
+    <text x="90" y="20" text-anchor="middle" class="s-tx" font-weight="700">평범한 블록</text>
+    <text x="90" y="246" text-anchor="middle" class="s-txm">x</text>
+    <path d="M90 236 V214" class="s-ln" stroke-width="1.4"/><path d="M90 208 l-4 7 h8 z" class="s-tx"/>
+    <rect x="30" y="178" width="120" height="30" rx="4" class="s-f" stroke-width="1"/><text x="90" y="197" text-anchor="middle" class="s-tx">3×3 합성곱, BN</text>
+    <path d="M90 178 V160" class="s-ln" stroke-width="1.4"/><text x="100" y="166" class="s-txm" font-size="11">ReLU</text>
+    <rect x="30" y="126" width="120" height="30" rx="4" class="s-f" stroke-width="1"/><text x="90" y="145" text-anchor="middle" class="s-tx">3×3 합성곱, BN</text>
+    <path d="M90 126 V60" class="s-ln" stroke-width="1.4"/><path d="M90 54 l-4 7 h8 z" class="s-tx"/>
+    <text x="100" y="96" class="s-txm" font-size="11">ReLU</text>
+    <text x="90" y="44" text-anchor="middle" class="s-tx">H(x)</text>
+  </g>
+  <g transform="translate(340,0)">
+    <text x="90" y="20" text-anchor="middle" class="s-tx" font-weight="700">잔차 블록</text>
+    <text x="90" y="246" text-anchor="middle" class="s-txm">x</text>
+    <path d="M90 236 V214" class="s-ln" stroke-width="1.4"/><path d="M90 208 l-4 7 h8 z" class="s-tx"/>
+    <rect x="30" y="178" width="120" height="30" rx="4" class="s-f" stroke-width="1"/><text x="90" y="197" text-anchor="middle" class="s-tx">3×3 합성곱, BN</text>
+    <path d="M90 178 V160" class="s-ln" stroke-width="1.4"/><text x="100" y="166" class="s-txm" font-size="11">ReLU</text>
+    <rect x="30" y="126" width="120" height="30" rx="4" class="s-f" stroke-width="1"/><text x="90" y="145" text-anchor="middle" class="s-tx">3×3 합성곱, BN</text>
+    <text x="16" y="118" text-anchor="end" class="s-txa">F(x)</text>
+    <path d="M90 126 V96" class="s-ln" stroke-width="1.4"/>
+    <circle cx="90" cy="84" r="11" class="s-bg" stroke-width="1.6"/><text x="90" y="88" text-anchor="middle" class="s-txa" font-weight="700">+</text>
+    <path d="M90 230 H190 V84 H104" class="s-ac" stroke-width="2.4" fill="none"/><path d="M101 84 l8 -4 v8 z" class="s-acf"/>
+    <text x="198" y="160" class="s-txa">항등 지름길</text>
+    <path d="M90 73 V60" class="s-ln" stroke-width="1.4"/><path d="M90 54 l-4 7 h8 z" class="s-tx"/>
+    <text x="100" y="66" class="s-txm" font-size="11">ReLU</text>
+    <text x="90" y="44" text-anchor="middle" class="s-tx">H(x) = F(x) + x</text>
+  </g>
+  </g>
+</svg>
+<figcaption>왼쪽은 원하는 함수 H(x)를 직접 배운다. 오른쪽은 차이 F(x)만 배우고 입력 x를 그대로 더한다. 지름길에는 파라미터가 없다.</figcaption>
+</figure>
+<h3>왜 쉬워지는가 (1) 항등 함수가 기본값이다</h3>
+<p>평범한 블록이 항등 함수 $H(x) = x$를 배우려면 두 합성곱의 가중치가 정확히 항등 변환을 만들어야 한다. 비선형 활성화를 지나면서 이것은 쉽지 않다. 잔차 블록은 $F(x) = 0$, 즉 가중치를 0 근처로 보내기만 하면 항등 함수가 된다. 가중치 감쇠(26일차)가 바로 가중치를 0 쪽으로 미는 힘이다. 그래서 필요 없는 블록은 "아무것도 안 하는" 쪽으로 쉽게 가고, 깊이를 늘려도 얕은 망보다 나빠지기 어렵다.</p>
+<h3>왜 쉬워지는가 (2) 기울기가 지나가는 지름길</h3>
+<p>블록 $l$의 출력 $x_{l+1} = x_l + F(x_l)$을 미분하면 $\frac{\partial x_{l+1}}{\partial x_l} = I + \frac{\partial F}{\partial x_l}$이다. 이것을 여러 블록에 걸쳐 곱하면(연쇄법칙)</p>
+<p>$$\frac{\partial L}{\partial x_l} = \frac{\partial L}{\partial x_L}\prod_{i=l}^{L-1}\left(I + \frac{\partial F_i}{\partial x_i}\right) = \frac{\partial L}{\partial x_L}\left(I + \cdots\right).$$</p>
+<p>곱을 전개하면 맨 앞에 $\frac{\partial L}{\partial x_L}$이 그대로 들어 있다. 출력의 기울기가 어떤 층의 가중치도 곱해지지 않고 앞쪽 층까지 바로 전달되는 길이 있다는 뜻이다. 평범한 망에서는 기울기가 층마다 야코비 행렬과 곱해져야 해서, 그 크기가 1보다 조금만 작아도 깊이에 따라 지수적으로 줄어든다(24일차).</p>
+<div class="viz-mount" data-viz="residual-flow"></div>
+
+<h2 data-min="20" data-kind="concept">ResNet의 구조</h2>
+<p>잔차 블록의 입력과 출력은 더할 수 있도록 형상이 같아야 한다. 단계가 바뀌어 해상도가 절반이 되고 채널이 두 배가 되는 첫 블록에서는 지름길의 형상을 맞춰야 한다. 1×1 합성곱(스트라이드 2) + 배치 정규화로 사영하는 방법이 가장 흔하다(사영 지름길). 원 논문의 CIFAR 실험은 해상도를 건너뛰어 줄이고 늘어난 채널을 0으로 채우는, 파라미터 없는 방법을 썼다.</p>
+<table>
+  <thead><tr><th>단계</th><th>출력 (224 입력)</th><th>ResNet-18</th><th>ResNet-50</th></tr></thead>
+  <tbody>
+    <tr><td>stem</td><td>112 × 112 → 56 × 56</td><td colspan="2">7×7 합성곱 64, 스트라이드 2 → 3×3 최대 풀링, 스트라이드 2</td></tr>
+    <tr><td>layer1</td><td>56 × 56</td><td>기본 블록 [3×3, 64] × 2</td><td>병목 블록 [1×1 64, 3×3 64, 1×1 256] × 3</td></tr>
+    <tr><td>layer2</td><td>28 × 28</td><td>[3×3, 128] × 2</td><td>[1×1 128, 3×3 128, 1×1 512] × 4</td></tr>
+    <tr><td>layer3</td><td>14 × 14</td><td>[3×3, 256] × 2</td><td>[1×1 256, 3×3 256, 1×1 1024] × 6</td></tr>
+    <tr><td>layer4</td><td>7 × 7</td><td>[3×3, 512] × 2</td><td>[1×1 512, 3×3 512, 1×1 2048] × 3</td></tr>
+    <tr><td>head</td><td>1 × 1</td><td colspan="2">전역 평균 풀링 → 1000클래스 선형층</td></tr>
+    <tr><td colspan="2">파라미터 / 곱셈-덧셈</td><td>1,170만 / 18억</td><td>2,560만 / 41억</td></tr>
+  </tbody>
+</table>
+<p>층이 50개 이상인 ResNet은 <dfn data-t="bottleneck">병목 블록</dfn>을 쓴다. 1×1 합성곱으로 채널을 4분의 1로 줄이고, 줄인 채널에서 3×3 합성곱을 한 뒤, 1×1로 다시 늘린다. 비싼 3×3 합성곱을 좁은 채널에서만 하므로 같은 계산량으로 층을 훨씬 많이 쌓을 수 있다. 56×56, 256채널에서 3×3 합성곱 두 층(기본 블록 방식)의 곱셈-덧셈은 37억 회지만 병목 블록은 2.2억 회다.</p>
+
+<h2 data-min="15" data-kind="concept">현대 CNN의 효율화</h2>
+<p>ResNet 이후의 CNN은 정확도만큼 효율을 따진다. 휴대폰에서 돌릴 모델은 파라미터와 계산량이 작아야 하기 때문이다.</p>
+<ul>
+  <li><b><dfn data-t="depthwise">깊이별 분리 합성곱</dfn></b>(MobileNet, Xception). 보통 합성곱은 공간(3×3)과 채널을 한꺼번에 섞는다. 이것을 둘로 나눈다. 깊이별 합성곱은 채널마다 따로 3×3 합성곱을 하고(채널을 섞지 않음, <code>groups=C</code>), 점별 합성곱(1×1)이 채널을 섞는다. 계산량이 보통 합성곱의 약 $\frac{1}{C_{\text{out}}} + \frac{1}{k^2}$, 3×3이면 9분의 1 가까이로 준다.</li>
+  <li><b>채널 주의</b>(Squeeze-and-Excitation, Hu et al., 2018). 채널마다 전역 평균을 구해 작은 신경망으로 채널별 가중치(0~1)를 만들고, 특성 맵에 곱한다. "지금 이미지에서 중요한 특징 채널"을 강조한다. 7주차의 주의 집중과 같은 생각이다.</li>
+  <li><b>균형 잡힌 확장</b>(EfficientNet, Tan &amp; Le, 2019). 모델을 키울 때 깊이, 너비(채널), 입력 해상도를 일정한 비율로 함께 키우는 것이 하나만 키우는 것보다 효율적이다.</li>
+  <li><b>ConvNeXt</b>(Liu et al., 2022). ResNet에 트랜스포머의 설계(큰 7×7 깊이별 합성곱, 층 정규화, GELU, 거꾸로 된 병목)를 하나씩 들여와, 같은 계산량에서 비전 트랜스포머(48일차)와 같은 성능을 냈다. 합성곱 신경망이 여전히 강력하다는 것을 보였다.</li>
+</ul>
+<pre class="out"><code class="language-plaintext">입력 256 × 56 × 56에서 (노트북 5절)
+3x3 conv x2 (256)                가중치 1,179,648개   곱셈-덧셈   3699.4M
+bottleneck 1x1-3x3-1x1           가중치    69,632개   곱셈-덧셈    218.4M
+depthwise 3x3 + pointwise 1x1    가중치    67,840개   곱셈-덧셈    212.7M</code></pre>
+
+<h2 data-min="15" data-kind="concept">지름길이 여는 여러 갈래의 길</h2>
+<p>잔차 블록을 펼쳐 쓰면 ResNet의 다른 모습이 보인다. 블록 두 개의 출력은</p>
+<p>$$x_2 = x_1 + F_2(x_1) = x_0 + F_1(x_0) + F_2\big(x_0 + F_1(x_0)\big)$$</p>
+<p>이다. 신호가 블록마다 "지름길"과 "변환" 중 하나를 고르는 셈이라, 블록이 $n$개면 입력에서 출력까지의 길이 $2^n$개다. 평범한 망에는 모든 층을 거치는 길 하나뿐이다. Veit 등(2016)은 이 관점으로 두 가지를 보였다.</p>
+<ul>
+  <li><b>블록 하나를 빼도 무너지지 않는다.</b> 학습이 끝난 ResNet에서 블록 하나를 지워도 오차가 조금만 늘었다. 길의 절반은 그대로 남기 때문이다. VGG에서 층 하나를 지우면 거의 무작위 추측이 되었다.</li>
+  <li><b>기울기는 짧은 길로 흐른다.</b> 블록 54개짜리 망에서 길의 대부분은 27개 안팎의 블록을 지나지만, 학습에 쓰이는 기울기의 대부분은 10~34층짜리 짧은 길에서 왔다. 아주 깊은 망을 학습한다기보다 적당한 깊이의 망 여럿을 함께 학습하는 것에 가깝다.</li>
+</ul>
+<div class="box ex" data-title="길의 수와 길이"><p>블록 9개(20층)인 ResNet의 길은 $2^9 = 512$개다. 변환을 정확히 $k$번 지나는 길은 $\binom{9}{k}$개이므로 4번이나 5번 지나는 길이 각각 126개로 가장 많고, 아홉 블록을 모두 지나는 길은 하나뿐이다.</p></div>
+
+<h2 data-min="25" data-kind="practice">초기화 직후의 기울기 흐름</h2>
+<p>학습하기 전에 기울기가 층을 따라 어떻게 변하는지 본다. 완전연결층을 쌓은 망에서 정규화와 잔차 연결을 켜고 끄며, 출력 쪽 기울기의 크기에 대한 입력 쪽 기울기의 크기의 비를 잰다. 1에 가까울수록 모든 층이 비슷한 크기의 신호를 받는다.</p>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def grad_ratio(depth, residual, norm, n=128, B=64, seed=0):
+    """층마다 기울기의 크기 (0번이 입력 쪽, 마지막이 출력 쪽 = 1)"""
+    rng = np.random.default_rng(seed)
+    W = [rng.normal(0, np.sqrt(2 / n), (n, n)) for _ in range(depth)]       # He 초기화
+    x, cache = rng.standard_normal((B, n)), []
+    for w in W:                                                          # 순전파
+        z = x @ w
+        sd = z.std(0) + 1e-5 if norm else 1.0
+        zn = (z - z.mean(0)) / sd if norm else z                         # 배치 정규화
+        cache.append((sd, zn))
+        a = np.maximum(zn, 0)
+        x = x + a if residual else a
+    g = rng.standard_normal(x.shape) / np.sqrt(x.size)                   # 출력의 기울기
+    size = [np.linalg.norm(g)]
+    for w, (sd, zn) in zip(W[::-1], cache[::-1]):                          # 역전파
+        d = g * (zn &gt; 0)
+        if norm:
+            d = (d - d.mean(0) - zn * (d * zn).mean(0)) / sd
+        g = g + d @ w.T if residual else d @ w.T
+        size.append(np.linalg.norm(g))
+    return np.array(size[::-1]) / size[0]
+
+print("깊이  정규화  잔차     입력 쪽 / 출력 쪽 기울기")
+for depth in (10, 56):
+    for norm in (False, True):
+        for res in (False, True):
+            r = grad_ratio(depth, res, norm)
+            mark = lambda b: "O" if b else "-"
+            print(f"{depth:3d}     {mark(norm)}      {mark(res)}      {r[0]:12.3g}")
+            if depth == 56:
+                name = ("norm" if norm else "no norm") + (" + residual" if res else "")
+                plt.semilogy(r, label=name)
+plt.xlabel("layer (0 = input side)"); plt.ylabel("gradient size (output = 1)")
+plt.legend(); plt.show()
+</code></pre>
+<ul>
+  <li><b>정규화만 있는 평범한 망</b>은 기울기가 사라지는 것이 아니라 입력 쪽으로 갈수록 <b>커진다</b>. 층마다 약 1.2배씩, 56층이면 1만 배를 넘는다. 모든 층에 알맞은 학습률 하나를 찾을 수 없다. 배치 정규화가 순전파의 크기를 맞춰 주어도 역전파의 크기까지 맞춰 주지는 않는다.</li>
+  <li><b>잔차 연결만</b> 넣으면 더 나쁘다. 층마다 값을 더하기만 하므로 순전파와 역전파가 모두 지수적으로 커진다.</li>
+  <li><b>둘을 함께</b> 쓰면 56층에서도 비가 십여 배에 그친다. 지름길로는 기울기가 그대로 지나가고, 변환 쪽은 정규화가 크기를 붙잡아 준다.</li>
+  <li>정규화도 잔차도 없는 망의 비가 1에 가까운 것은 He 초기화 덕분이다(24일차). 다만 학습이 시작되어 가중치가 바뀌면 이 균형은 바로 깨진다.</li>
+</ul>
+<p>노트북 3절은 실제 합성곱 망에서 같은 것을 잰다. 배치 하나를 넣고 역전파해 블록마다 출력에 대한 기울기의 크기(제곱평균제곱근)를 비교한다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 260" width="640" role="img" aria-label="초기화 직후 블록별 기울기의 크기">
+  <g font-size="12">
+  <line x1="62" y1="214.0" x2="624" y2="214.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="218.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-6</tspan></text>
+  <line x1="62" y1="174.0" x2="624" y2="174.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="178.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-5</tspan></text>
+  <line x1="62" y1="134.0" x2="624" y2="134.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="138.0" text-anchor="end" class="s-txm" font-size="11">10<tspan dy="-5" font-size="9">-4</tspan></text>
+  <line x1="62" y1="94.0" x2="624" y2="94.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="98.0" text-anchor="end" class="s-txm" font-size="11">0.001</text>
+  <line x1="62" y1="54.0" x2="624" y2="54.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="58.0" text-anchor="end" class="s-txm" font-size="11">0.01</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">0.1</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="230" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="148.5" y1="14" x2="148.5" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="148.5" y="230" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="234.9" y1="14" x2="234.9" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="234.9" y="230" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="343.0" y1="14" x2="343.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="343.0" y="230" text-anchor="middle" class="s-txm" font-size="11">14</text>
+  <line x1="429.5" y1="14" x2="429.5" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="429.5" y="230" text-anchor="middle" class="s-txm" font-size="11">18</text>
+  <line x1="515.9" y1="14" x2="515.9" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="515.9" y="230" text-anchor="middle" class="s-txm" font-size="11">22</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="214" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="230" text-anchor="middle" class="s-txm" font-size="11">27</text>
+  <rect x="62" y="14" width="562" height="200" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,54.1 83.6,61.6 105.2,68.2 126.8,74.0 148.5,78.1 170.1,82.8 191.7,88.0 213.3,93.9 234.9,102.5 256.5,103.5 278.2,109.4 299.8,114.5 321.4,119.8 343.0,125.5 364.6,131.1 386.2,136.0 407.8,137.7 429.5,144.9 451.1,144.1 472.7,148.7 494.3,151.6 515.9,154.6 537.5,159.1 559.2,164.2 580.8,167.8 602.4,173.0 624.0,177.0" class="s-red" stroke-width="2" fill="none"/>
+  <g class="s-redf"><circle cx="62.0" cy="54.1" r="2.6"/><circle cx="83.6" cy="61.6" r="2.6"/><circle cx="105.2" cy="68.2" r="2.6"/><circle cx="126.8" cy="74.0" r="2.6"/><circle cx="148.5" cy="78.1" r="2.6"/><circle cx="170.1" cy="82.8" r="2.6"/><circle cx="191.7" cy="88.0" r="2.6"/><circle cx="213.3" cy="93.9" r="2.6"/><circle cx="234.9" cy="102.5" r="2.6"/><circle cx="256.5" cy="103.5" r="2.6"/><circle cx="278.2" cy="109.4" r="2.6"/><circle cx="299.8" cy="114.5" r="2.6"/><circle cx="321.4" cy="119.8" r="2.6"/><circle cx="343.0" cy="125.5" r="2.6"/><circle cx="364.6" cy="131.1" r="2.6"/><circle cx="386.2" cy="136.0" r="2.6"/><circle cx="407.8" cy="137.7" r="2.6"/><circle cx="429.5" cy="144.9" r="2.6"/><circle cx="451.1" cy="144.1" r="2.6"/><circle cx="472.7" cy="148.7" r="2.6"/><circle cx="494.3" cy="151.6" r="2.6"/><circle cx="515.9" cy="154.6" r="2.6"/><circle cx="537.5" cy="159.1" r="2.6"/><circle cx="559.2" cy="164.2" r="2.6"/><circle cx="580.8" cy="167.8" r="2.6"/><circle cx="602.4" cy="173.0" r="2.6"/><circle cx="624.0" cy="177.0" r="2.6"/></g>
+  <polyline points="62.0,126.4 83.6,134.6 105.2,139.8 126.8,144.4 148.5,147.6 170.1,150.4 191.7,153.3 213.3,155.8 234.9,157.2 256.5,141.9 278.2,149.0 299.8,154.1 321.4,158.0 343.0,161.4 364.6,164.0 386.2,166.4 407.8,168.0 429.5,169.2 451.1,153.6 472.7,160.1 494.3,164.7 515.9,168.2 537.5,170.5 559.2,172.7 580.8,174.5 602.4,175.7 624.0,176.2" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="62.0" cy="126.4" r="2.6"/><circle cx="83.6" cy="134.6" r="2.6"/><circle cx="105.2" cy="139.8" r="2.6"/><circle cx="126.8" cy="144.4" r="2.6"/><circle cx="148.5" cy="147.6" r="2.6"/><circle cx="170.1" cy="150.4" r="2.6"/><circle cx="191.7" cy="153.3" r="2.6"/><circle cx="213.3" cy="155.8" r="2.6"/><circle cx="234.9" cy="157.2" r="2.6"/><circle cx="256.5" cy="141.9" r="2.6"/><circle cx="278.2" cy="149.0" r="2.6"/><circle cx="299.8" cy="154.1" r="2.6"/><circle cx="321.4" cy="158.0" r="2.6"/><circle cx="343.0" cy="161.4" r="2.6"/><circle cx="364.6" cy="164.0" r="2.6"/><circle cx="386.2" cy="166.4" r="2.6"/><circle cx="407.8" cy="168.0" r="2.6"/><circle cx="429.5" cy="169.2" r="2.6"/><circle cx="451.1" cy="153.6" r="2.6"/><circle cx="472.7" cy="160.1" r="2.6"/><circle cx="494.3" cy="164.7" r="2.6"/><circle cx="515.9" cy="168.2" r="2.6"/><circle cx="537.5" cy="170.5" r="2.6"/><circle cx="559.2" cy="172.7" r="2.6"/><circle cx="580.8" cy="174.5" r="2.6"/><circle cx="602.4" cy="175.7" r="2.6"/><circle cx="624.0" cy="176.2" r="2.6"/></g>
+  <rect x="494.8" y="18" width="115.2" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="500.8" y1="30" x2="524.8" y2="30" class="s-red" stroke-width="2"/>
+  <text x="530.8" y="34" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="500.8" y1="48" x2="524.8" y2="48" class="s-ac" stroke-width="2"/>
+  <text x="530.8" y="52" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="252" text-anchor="middle" class="s-txm">블록 (1 = 입력 쪽)</text>
+  <text x="14" y="114.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 114.0)">기울기의 크기</text>
+  </g>
+</svg>
+<figcaption>초기화 직후, 블록 27개의 출력에 대한 기울기의 크기(세로축은 로그). 평범한 망은 입력 쪽이 출력 쪽의 1,180배, ResNet은 18배다.</figcaption>
+</figure>
+<p>NumPy 실험과 같은 모양이다. 평범한 망의 기울기는 블록마다 일정한 비율로 커져 로그 축에서 직선이 되고, ResNet은 블록 9개를 지나는 동안 네댓 배쯤 커지는 데 그친다(10번과 19번 블록에서 꺾이는 것은 해상도와 채널 수가 바뀌는 곳이기 때문이다). 흔히 "깊은 망은 기울기가 사라져서 학습되지 않는다"고 하지만, He 초기화와 배치 정규화를 쓰는 망에서는 층마다 기울기의 크기가 크게 다른 것이 문제다.</p>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>성능 저하 문제: 깊은 평범한 망은 학습 오차부터 크다. 과적합이 아니라 최적화의 문제다.</li>
+  <li>잔차 연결 $H(x) = F(x) + x$: 항등 함수가 $F = 0$으로 쉬워지고, 기울기가 지름길로 그대로 전달된다.</li>
+  <li>형상이 바뀌는 블록은 1×1 합성곱(사영)으로 지름길을 맞춘다. 50층 이상은 병목 블록(1×1 → 3×3 → 1×1).</li>
+  <li>효율화: 깊이별 분리 합성곱(약 1/9 계산), 채널 주의(SE), 균형 확장(EfficientNet), ConvNeXt.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"평범한 망 56층의 학습 오차가 20층보다 크다. 원인으로 가장 알맞은 것은?","o":["과적합","데이터 부족","깊은 망의 최적화가 어려움(성능 저하 문제)","학습률이 작음"],"a":2,"e":"과적합이면 학습 오차는 더 작아야 한다."},
+ {"q":"잔차 블록이 항등 함수를 쉽게 표현하는 이유는?","o":["지름길에 파라미터가 많아서","F(x)의 가중치를 0 근처로 보내면 출력이 x가 되므로","ReLU 때문에","배치 정규화 때문에"],"a":1,"e":"평범한 블록은 가중치로 항등 변환을 정확히 만들어야 한다."},
+ {"q":"x_{l+1} = x_l + F(x_l)일 때 ∂x_{l+1}/∂x_l은?","o":["∂F/∂x_l","I + ∂F/∂x_l","I − ∂F/∂x_l","0"],"a":1,"e":"항등 행렬 I가 기울기의 지름길이 된다."},
+ {"q":"해상도가 절반이 되고 채널이 64 → 128로 바뀌는 블록에서 지름길을 맞추는 흔한 방법은?","o":["지름길을 뺀다","1×1 합성곱(스트라이드 2) + BN","3×3 최대 풀링","드롭아웃"],"a":1,"e":"사영 지름길이다."},
+ {"q":"병목 블록에서 1×1 합성곱의 역할은?","o":["해상도를 줄인다","비싼 3×3 합성곱 앞뒤에서 채널을 줄였다 늘린다","활성화 함수","정규화"],"a":1,"e":"256 → 64 → 64 → 256."},
+ {"q":"깊이별 분리 합성곱(3×3, 채널 C → C)의 곱셈-덧셈은 보통 3×3 합성곱의 약 얼마인가? (C가 클 때)","o":["1/2","1/3","1/9","1/C"],"a":2,"e":"1/C + 1/k² ≈ 1/9."},
+ {"q":"ResNet-18과 ResNet-50의 블록 차이는?","o":["둘 다 병목 블록","ResNet-18은 기본 블록(3×3 두 개), ResNet-50은 병목 블록","ResNet-50에는 잔차 연결이 없다","ResNet-18에는 배치 정규화가 없다"],"a":1,"e":"표를 참고한다."},
+ {"q":"ConvNeXt가 보인 것은?","o":["합성곱이 쓸모없다","합성곱 신경망도 트랜스포머의 설계 요소를 들여오면 같은 계산량에서 비전 트랜스포머만큼 강하다","ResNet이 가장 정확하다","풀링이 필요 없다"],"a":1,"e":"설계 요소의 차이가 컸다는 뜻이다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>CIFAR용 ResNet에서 블록 수 $n$이 깊이 $6n + 2$를 정한다. $n = 18$이면 몇 층이고, 파라미터는 $n = 9$(56층)의 약 몇 배인가?
+    <details class="sol"><summary>풀이</summary><p>110층. 파라미터는 블록 수에 거의 비례하므로 약 2배다(56층 85만 개, 110층 약 170만 개). He et al.은 1202층까지 학습했는데, 110층보다 테스트 오차가 나빴다. 이번에는 최적화가 아니라 과적합 때문이었다(학습 오차는 비슷).</p></details></li>
+  <li>잔차 블록의 순서를 BN → ReLU → 합성곱(사전 활성화, He et al., 2016b)으로 바꾸면 지름길 위에 ReLU가 없어진다. 이것이 기울기 흐름에 왜 유리한가?
+    <details class="sol"><summary>풀이</summary><p>원래 블록은 $x_{l+1} = \mathrm{ReLU}(x_l + F(x_l))$라 더한 뒤 ReLU가 지름길의 신호도 자른다. 사전 활성화 블록은 $x_{l+1} = x_l + F(x_l)$이 정확히 성립해, 출력의 기울기가 어떤 비선형 함수도 거치지 않고 모든 층에 전달된다. 이 구조로 1001층 ResNet을 학습했다.</p></details></li>
+  <li>입력 채널 128, 출력 채널 128, 3×3 합성곱의 가중치 수를 보통 합성곱과 깊이별 분리 합성곱(깊이별 3×3 + 점별 1×1)으로 비교하라.
+    <details class="sol"><summary>풀이</summary><p>보통: $128 \times 128 \times 9 = 147{,}456$. 분리: $128 \times 9 + 128 \times 128 = 1{,}152 + 16{,}384 = 17{,}536$. 약 8.4분의 1. 곱셈-덧셈도 같은 비율로 준다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 평범한 망과 ResNet 비교</h2>
+<section class="project" data-title="같은 구조에서 잔차 연결만 바꾼 네 모델을 학습해 성능 저하 문제를 재현하기" data-min="45">
+<p class="lead">He et al.(2016)의 CIFAR-10 실험을 작게 재현한다. 깊이 20과 56, 잔차 연결 있음과 없음의 네 모델을 같은 조건으로 학습해, 평범한 망은 깊을수록 학습 오차가 커지는지, 잔차 연결이 이 문제를 없애는지 확인한다.</p>
+<p><a class="colab" data-nb="d33_resnet.ipynb">Colab에서 노트북 열기</a></p>
+<ol class="steps">
+<li><b>블록과 모델.</b> 같은 <code>Block</code> 클래스에서 <code>residual</code> 인자로 지름길만 켜고 끈다. 그래야 비교가 공정하다.
+<pre><code class="language-python">class Block(nn.Module):
+    def __init__(self, c_in, c_out, stride, residual):
+        super().__init__()
+        self.residual = residual
+        self.conv1 = nn.Conv2d(c_in, c_out, 3, stride, 1, bias=False)
+        self.bn1 = nn.BatchNorm2d(c_out)
+        self.conv2 = nn.Conv2d(c_out, c_out, 3, 1, 1, bias=False)
+        self.bn2 = nn.BatchNorm2d(c_out)
+        self.shortcut = nn.Identity()
+        if residual and (stride != 1 or c_in != c_out):          # 사영 지름길
+            self.shortcut = nn.Sequential(nn.Conv2d(c_in, c_out, 1, stride, bias=False),
+                                          nn.BatchNorm2d(c_out))
+
+    def forward(self, x):
+        out = F.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        if self.residual:
+            out = out + self.shortcut(x)                        # F(x) + x
+        return F.relu(out)
+</code></pre></li>
+<li><b>조건.</b> CIFAR-10 학습 이미지 1만 장, 15에폭, SGD(모멘텀 0.9), 원사이클 학습률(최대 0.1), 배치 128, 증강(자르기 + 뒤집기)을 네 모델에 똑같이 쓴다. 성능 저하는 최적화의 문제라 <b>학습 오차</b>를 먼저 본다.
+<table>
+  <thead><tr><th>모델</th><th>파라미터</th><th>학습 손실</th><th>학습 오차</th><th>테스트 정확도</th></tr></thead>
+  <tbody><tr><td>평범한 망-20</td><td>269,722</td><td>0.835</td><td>29.8%</td><td>69.0%</td></tr><tr><td>평범한 망-56</td><td>853,018</td><td>1.924</td><td>73.3%</td><td>27.9%</td></tr><tr><td>ResNet-20</td><td>272,474</td><td>0.584</td><td>20.3%</td><td>75.7%</td></tr><tr><td>ResNet-56</td><td>855,770</td><td>0.617</td><td>21.7%</td><td>74.8%</td></tr></tbody>
+</table>
+<figure class="fig">
+<svg viewBox="0 0 640 270" width="640" role="img" aria-label="에폭별 학습 오차">
+  <g font-size="12">
+  <line x1="62" y1="224.0" x2="624" y2="224.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="228.0" text-anchor="end" class="s-txm" font-size="11">10</text>
+  <line x1="62" y1="171.5" x2="624" y2="171.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="175.5" text-anchor="end" class="s-txm" font-size="11">30</text>
+  <line x1="62" y1="119.0" x2="624" y2="119.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="123.0" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="66.5" x2="624" y2="66.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="70.5" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="240" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="240" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="240" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="240" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="240" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="240" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="240" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="240" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="210" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,45.4 102.1,68.8 142.3,79.9 182.4,94.3 222.6,103.7 262.7,114.7 302.9,123.1 343.0,131.7 383.1,138.5 423.3,144.6 463.4,151.4 503.6,159.2 543.7,162.4 583.9,170.0 624.0,172.0" class="s-red" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,17.6 102.1,22.9 142.3,26.4 182.4,41.4 222.6,45.3 262.7,48.3 302.9,54.2 343.0,56.2 383.1,54.4 423.3,44.1 463.4,45.9 503.6,47.6 543.7,52.4 583.9,57.9 624.0,57.8" class="s-red" stroke-width="2" fill="none"/>
+  <polyline points="62.0,59.0 102.1,88.8 142.3,110.2 182.4,124.0 222.6,136.5 262.7,148.7 302.9,155.5 343.0,160.1 383.1,166.1 423.3,169.3 463.4,178.3 503.6,182.4 543.7,188.9 583.9,195.0 624.0,197.0" class="s-ac" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,51.4 102.1,73.0 142.3,93.1 182.4,103.4 222.6,122.8 262.7,136.4 302.9,143.4 343.0,149.7 383.1,158.1 423.3,164.1 463.4,171.3 503.6,175.0 543.7,182.1 583.9,189.4 624.0,193.2" class="s-ac" stroke-width="2" fill="none"/>
+  <rect x="66" y="142" width="115.2" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="72" y1="154" x2="96" y2="154" class="s-red" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="102" y="158" class="s-tx" font-size="11">평범한 망-20</text>
+  <line x1="72" y1="172" x2="96" y2="172" class="s-red" stroke-width="2"/>
+  <text x="102" y="176" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="72" y1="190" x2="96" y2="190" class="s-ac" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="102" y="194" class="s-tx" font-size="11">ResNet-20</text>
+  <line x1="72" y1="208" x2="96" y2="208" class="s-ac" stroke-width="2"/>
+  <text x="102" y="212" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="262" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="119.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 119.0)">학습 오차 (%)</text>
+  </g>
+</svg>
+<figcaption>학습 오차. 붉은 실선(평범한 망-56)만 거의 내려가지 않는다.</figcaption>
+</figure>
+<figure class="fig">
+<svg viewBox="0 0 640 270" width="640" role="img" aria-label="에폭별 테스트 정확도">
+  <g font-size="12">
+  <line x1="62" y1="224.0" x2="624" y2="224.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="228.0" text-anchor="end" class="s-txm" font-size="11">10</text>
+  <line x1="62" y1="171.5" x2="624" y2="171.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="175.5" text-anchor="end" class="s-txm" font-size="11">30</text>
+  <line x1="62" y1="119.0" x2="624" y2="119.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="123.0" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="66.5" x2="624" y2="66.5" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="70.5" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="240" text-anchor="middle" class="s-txm" font-size="11">1</text>
+  <line x1="142.3" y1="14" x2="142.3" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="142.3" y="240" text-anchor="middle" class="s-txm" font-size="11">3</text>
+  <line x1="222.6" y1="14" x2="222.6" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="222.6" y="240" text-anchor="middle" class="s-txm" font-size="11">5</text>
+  <line x1="302.9" y1="14" x2="302.9" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="302.9" y="240" text-anchor="middle" class="s-txm" font-size="11">7</text>
+  <line x1="383.1" y1="14" x2="383.1" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="383.1" y="240" text-anchor="middle" class="s-txm" font-size="11">9</text>
+  <line x1="463.4" y1="14" x2="463.4" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="463.4" y="240" text-anchor="middle" class="s-txm" font-size="11">11</text>
+  <line x1="543.7" y1="14" x2="543.7" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="543.7" y="240" text-anchor="middle" class="s-txm" font-size="11">13</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="224" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="240" text-anchor="middle" class="s-txm" font-size="11">15</text>
+  <rect x="62" y="14" width="562" height="210" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,213.8 102.1,191.3 142.3,178.7 182.4,173.7 222.6,160.9 262.7,198.8 302.9,141.0 343.0,107.3 383.1,121.0 423.3,103.7 463.4,91.6 503.6,80.6 543.7,73.4 583.9,70.1 624.0,69.3" class="s-red" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,216.2 102.1,224.0 142.3,220.5 182.4,197.0 222.6,203.5 262.7,193.3 302.9,178.3 343.0,190.3 383.1,180.7 423.3,205.1 463.4,183.3 503.6,191.8 543.7,179.5 583.9,176.8 624.0,177.0" class="s-red" stroke-width="2" fill="none"/>
+  <polyline points="62.0,206.4 102.1,158.5 142.3,159.4 182.4,166.2 222.6,105.0 262.7,120.3 302.9,131.7 343.0,99.4 383.1,109.5 423.3,81.0 463.4,73.0 503.6,63.6 543.7,53.8 583.9,51.2 624.0,51.5" class="s-ac" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+  <polyline points="62.0,202.5 102.1,163.2 142.3,199.3 182.4,173.1 222.6,139.4 262.7,157.4 302.9,127.6 343.0,103.9 383.1,123.3 423.3,79.7 463.4,72.0 503.6,65.9 543.7,57.1 583.9,54.5 624.0,54.0" class="s-ac" stroke-width="2" fill="none"/>
+  <rect x="66" y="18" width="115.2" height="78" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="72" y1="30" x2="96" y2="30" class="s-red" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="102" y="34" class="s-tx" font-size="11">평범한 망-20</text>
+  <line x1="72" y1="48" x2="96" y2="48" class="s-red" stroke-width="2"/>
+  <text x="102" y="52" class="s-tx" font-size="11">평범한 망-56</text>
+  <line x1="72" y1="66" x2="96" y2="66" class="s-ac" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="102" y="70" class="s-tx" font-size="11">ResNet-20</text>
+  <line x1="72" y1="84" x2="96" y2="84" class="s-ac" stroke-width="2"/>
+  <text x="102" y="88" class="s-tx" font-size="11">ResNet-56</text>
+  <text x="343.0" y="262" text-anchor="middle" class="s-txm">에폭</text>
+  <text x="14" y="119.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 119.0)">테스트 정확도 (%)</text>
+  </g>
+</svg>
+<figcaption>테스트 정확도. 학습 오차의 순서가 그대로 나타난다.</figcaption>
+</figure></li>
+<li><b>결과 읽기.</b>
+<ul>
+  <li><b>성능 저하 문제가 재현된다.</b> 평범한 망은 20층의 학습 오차가 29.8%인데 56층은 73.3%다. 파라미터가 세 배인 모델이 학습 데이터조차 맞히지 못하므로 과적합이 아니다.</li>
+  <li><b>지름길만 더하면 학습된다.</b> 같은 56층에 잔차 연결을 넣으면 학습 오차가 21.7%로 떨어지고 테스트 정확도가 27.9%에서 74.8%로 오른다. 늘어난 파라미터는 사영 지름길의 2,752개뿐이다.</li>
+  <li><b>20층에서도 이득이 있다.</b> 학습 오차 29.8% → 20.3%, 테스트 정확도 69.0% → 75.7%다.</li>
+  <li><b>그러나 56층이 20층보다 좋아지지는 않았다.</b> ResNet-56(74.8%)은 ResNet-20(75.7%)과 비슷하다. 잔차 연결은 깊이의 <b>손해</b>를 없앴을 뿐이고, 깊이의 <b>이득</b>을 보려면 그만큼의 데이터와 학습 시간이 필요하다. 원 논문은 5만 장으로 160에폭 넘게 학습해 테스트 오차를 20층 8.75%에서 56층 6.97%로 낮췄다. 여기서는 1만 장, 15에폭이라 큰 모델이 앞설 기회가 없었다.</li>
+</ul></li>
+<li><b>더 해 보기.</b> <code>N_TRAIN = 50000</code>, <code>EPOCHS = 30</code>으로 바꿔 두 ResNet의 순서가 뒤집히는지 확인하라. GPU가 필요하다.</li>
+</ol>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치와 그림은 노트북을 처음부터 끝까지 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(bfloat16 혼합 정밀도)로 약 20분 걸렸다. 모델마다 시드 하나로 잰 값이므로 1%p 안팎의 차이는 순서를 말하기에 부족하다. 평범한 망-56과 나머지의 차이는 그보다 훨씬 크다.</p></div>
+</section>

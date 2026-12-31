@@ -45,9 +45,9 @@
     { id: 'bptt', mod: 'w6', day: 36, title: '시간에 따른 기울기 소실', kw: 'BPTT' },
     { id: 'lstm-gates', mod: 'w6', day: 37, title: 'LSTM 게이트', kw: '셀 상태' },
     { id: 'bpe', mod: 'w6', day: 38, title: 'BPE 병합 과정', kw: '토큰화 서브워드' },
-    { id: 'embedding-space', mod: 'w6', day: 39, title: '임베딩 공간과 유추', kw: 'word2vec 벡터' },
+    { id: 'embedding-space', mod: 'w6', day: 39, title: '단어 임베딩 공간', kw: 'word2vec 벡터 유사도 t-SNE' },
     { id: 'sampling', mod: 'w6', day: 40, title: '생성 샘플링 전략', kw: '온도 top-k top-p' },
-    { id: 'alignment', mod: 'w6', day: 41, title: '번역 어텐션 정렬', kw: 'Seq2Seq 어텐션' },
+    { id: 'alignment', mod: 'w6', day: 41, title: '어텐션 정렬', kw: 'Seq2Seq 어텐션 날짜 변환' },
     { id: 'qkv', mod: 'w7', day: 43, title: 'Query·Key·Value 단계별 계산', kw: '어텐션' },
     { id: 'attention', mod: 'w7', day: 43, title: '셀프 어텐션 가중치', kw: '마스크 온도' },
     { id: 'transformer-block', mod: 'w7', day: 44, title: '트랜스포머 블록 구조', kw: '멀티헤드 FFN 잔차' },
@@ -61,7 +61,7 @@
     { id: 'quantization', mod: 'w8', day: 54, title: '양자화 오차', kw: 'int8 경량화' }
   ];
   V.modsReady = [];                     // 불러온 모듈 (각 모듈 파일이 스스로 등록)
-  V.modsAvailable = ['w1', 'w2', 'w3', 'w4'];             // 배포된 모듈. 실험실은 이 모듈의 시각화만 보여 준다.
+  V.modsAvailable = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8'];             // 배포된 모듈. 실험실은 이 모듈의 시각화만 보여 준다.
   const CAT = Object.fromEntries(V.catalog.map(c => [c.id, c]));
   const REG = {};
   V.register = (id, fn) => { REG[id] = fn; };
