@@ -338,7 +338,43 @@ for q, closed, ans, _, ok, hit in rows:
         print("검색 실패" if not hit else "읽기 실패", "|", q, "→", ans)
 
 # %% [markdown]
-# ## 6. 연습
+# ## 6. 읽기 단계 고치기
+#
+# 정답 문서를 찾고도 "없는 내용"이라고 답한 경우가 많다면, 검색기가 아니라 읽는 단계를 고쳐야 한다. 두 가지를 따로 시험한다.
+#
+# - **문서 줄이기**: 상위 1개만 준다. 관련 없는 문서가 섞여 작은 모델이 헷갈렸다면 좋아질 것이다. 대신 검색이 1위를 놓치면 답할 길이 없다.
+# - **근거 먼저 쓰기**: 문서 3개는 그대로 두고, 답하기 전에 근거 문장을 그대로 옮겨 쓰게 한다. 모델은 토큰을 차례로 만들므로, 근거를 적고 나면 답을 쓸 때 바로 앞에서 볼 수 있다. 거절은 옮길 문장이 하나도 없을 때만 하게 한다.
+
+# %%
+RULE2 = ("문서를 읽고 질문에 답하라. 먼저 '근거:' 뒤에 질문과 가장 관련 있는 문장을 문서에서 그대로 옮겨 쓰고, "
+         "다음 줄에 '답:'을 쓰고 그 문장에 근거해 한 문장으로 답하라. "
+         "관련된 문장이 하나도 없을 때만 '답: 문서에 없는 내용입니다'라고 쓰라.")
+
+
+def rag_quote(q, k=3, search=search_dense):
+    """(근거, 답)을 돌려준다"""
+    context = "\n".join(f"[{i}] {DOCS[i]}" for i in np.argsort(-search(q))[:k])
+    quote, _, ans = chat(RULE2, f"문서:\n{context}\n\n질문: {q}", n=160).rpartition("답:")
+    return quote.strip(), ans.strip()
+
+
+one = [(q, rag(q, k=1)[0], keys) for q, _, keys in QA]
+res = [(q, *rag_quote(q), keys) for q, _, keys in QA]
+print("방법             정답 비율   답이 없는 질문의 거절")
+print(f"처음 (문서 3개)    {np.mean([r[4] for r in rows]):.3f}      {n_ok} / {len(NO_ANSWER)}")
+print(f"문서 1개          {np.mean([has(a, k) for _, a, k in one]):.3f}      {sum(refuse(rag(q, k=1)[0]) for q in NO_ANSWER)} / {len(NO_ANSWER)}")
+print(f"근거 먼저 (3개)    {np.mean([has(a, k) for _, _, a, k in res]):.3f}      {sum(refuse(rag_quote(q)[1]) for q in NO_ANSWER)} / {len(NO_ANSWER)}\n")
+for q, quote, a, keys in res[:3]:
+    print("질문:", q, "\n ", quote.replace("\n", " ")[:120], "\n  답:", a)
+for name, wrong in (("문서 1개", [(q, a) for q, a, k in one if not has(a, k)]), ("근거 먼저", [(q, a) for q, _, a, k in res if not has(a, k)])):
+    print(f"\n[{name}] 여전히 틀린 답")
+    for q, a in wrong:
+        print(" ", q, "→", a)
+
+# %% [markdown]
+# 같은 질문 18개로 방법을 고치고 다시 쟀으므로 이 점수에는 운과 맞춤이 섞여 있다. 최종 성능을 말하려면 고칠 때 보지 않은 새 질문이 필요하다.
+#
+# ## 7. 연습
 #
 # 1. LoRA의 랭크를 1, 2, 4, 16으로 바꿔 정확도와 파라미터 수를 그려 보라.
 # 2. `k`를 1과 8로 바꾸면 정답 비율과 거절 비율이 어떻게 달라지는가?

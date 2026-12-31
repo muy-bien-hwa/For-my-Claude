@@ -109,7 +109,61 @@ for i, a in enumerate(answers):
 <section class="project" data-title="LoRA를 직접 구현해 전체 미세조정과 비교하고, 이 강의 자료로 답하는 RAG를 만들어 평가하기" data-min="55">
 <p class="lead">1부에서는 LoRA 층을 30줄로 구현해 BERT에 끼운다. 2부에서는 이 과정의 내용을 담은 문서 20개를 검색해 답하는 시스템을 만든다. 언어 모델이 학습했을 리 없는 내용이라, 검색이 있을 때와 없을 때의 차이가 분명하다.</p>
 <p><a class="colab" data-nb="d47_lora_rag.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:project}}
+<h3>1부. LoRA</h3>
+<ol class="steps">
+  <li><b>구현.</b> 원래 선형층을 얼리고 옆에 $A$와 $B$를 붙인다. BERT의 모든 질의, 값 행렬(12층 × 2)을 이 층으로 갈아 끼운다.
+<pre><code class="language-python">class LoRALinear(nn.Module):
+    def __init__(self, base, r=8, alpha=16):
+        super().__init__()
+        self.base, self.scale = base, alpha / r
+        for p in base.parameters():
+            p.requires_grad = False                           # 원래 가중치는 얼린다
+        self.A = nn.Parameter(torch.randn(r, base.in_features) / math.sqrt(r))
+        self.B = nn.Parameter(torch.zeros(base.out_features, r))
+
+    def forward(self, x):
+        return self.base(x) + self.scale * (x @ self.A.T) @ self.B.T</code></pre>
+<p>끼운 직후 모델의 출력은 원래와 정확히 같다(차이 0). $B$가 0이기 때문이다.</p></li>
+  <li><b>비교.</b> <code>klue/bert-base</code>를 영화 리뷰 5,000개로 3에폭 학습하고, 평가 리뷰 5,000개로 잰다.
+<table>
+  <thead><tr><th>방법</th><th>학습하는 파라미터</th><th>비율</th><th>평가 정확도</th><th>학습 시간</th></tr></thead>
+  <tbody><tr><td>분류층만</td><td>1,538</td><td>0.001%</td><td>80.8%</td><td>166초</td></tr><tr><td><b>LoRA, r = 8</b></td><td><b>296,450</b></td><td><b>0.27%</b></td><td><b>85.8%</b></td><td>253초</td></tr><tr><td>전체 미세조정</td><td>110,618,882</td><td>100%</td><td>86.2%</td><td>404초</td></tr></tbody>
+</table>
+<p>파라미터의 0.27%만 학습하고도 전체 미세조정과 0.4%p 차이다. 평가 표본이 5,000개라 표준오차가 0.5%p이므로 사실상 같은 성능이다. 분류층만 학습한 것보다는 5%p 높다.</p></li>
+  <li><b>합치기.</b> $BA$를 원래 가중치에 더하면 보통의 BERT로 돌아온다. 합치기 전후 출력의 차이는 $2.4 \times 10^{-7}$이다. 과제마다 저장할 것은 1.2 MB뿐이고, 442 MB짜리 몸통은 함께 쓴다.</li>
+</ol>
+<h3>2부. RAG</h3>
+<ol class="steps">
+  <li><b>문서와 질문.</b> 이 과정의 내용을 담은 짧은 문서 20개와, 답이 문서에 있는 질문 18개, 없는 질문 4개를 만든다. 질문은 문서와 다른 말로 쓴다("휴대폰에서 하던 학습 기록을 노트북으로 옮기려면?" → 내보내기와 가져오기).</li>
+  <li><b>검색기.</b> 글자 조각이 겹치는 정도를 보는 TF-IDF와, 의미를 벡터로 바꾸는 <code>multilingual-e5-small</code>을 비교한다.
+<table>
+  <thead><tr><th>검색기</th><th>hit@1</th><th>hit@3</th><th>MRR</th></tr></thead>
+  <tbody><tr><td>TF-IDF</td><td>0.944</td><td>1.000</td><td>0.972</td></tr><tr><td>임베딩</td><td>0.944</td><td>1.000</td><td>0.963</td></tr></tbody>
+</table>
+<p>문서가 20개뿐이라 둘 다 쉽게 찾는다. 서로 다른 질문 하나씩을 1위로 놓쳤다. "모르는 용어의 뜻은 어디서 찾나?"는 임베딩이, "첫 실행이 느린 까닭은?"은 TF-IDF가 나았다. 실제 시스템은 두 순위를 합쳐 쓰는 경우가 많다. 상위 3개를 넘기면 정답 문서는 언제나 들어 있다.</p></li>
+  <li><b>답변.</b> <code>Qwen2.5-1.5B-Instruct</code>에 찾은 문서 3개와 질문을 넣는다. 답 안에 정답 문자열이 있는지로 채점한다.
+<table>
+  <thead><tr><th>방법</th><th>맞힌 질문 (18개 중)</th><th>답이 없는 질문의 거절 (4개 중)</th></tr></thead>
+  <tbody><tr><td>검색 없음</td><td>1개</td><td>-</td></tr><tr><td>RAG (문서 3개)</td><td>10개</td><td>4개</td></tr></tbody>
+</table></li>
+  <li><b>실패를 나누어 본다.</b> 검색에 모두 성공하고도 절반 가까이 틀렸다. 임베딩 모델을 바꿔도 소용없다는 뜻이다. 틀린 여덟 개의 답을 읽어 보면 원인이 보인다.
+<table>
+  <thead><tr><th>유형</th><th>개수</th><th>예</th></tr></thead>
+  <tbody><tr><td>지나친 거절</td><td>6</td><td>"LSTM이 길이 100까지 기억하게 만들려면 무엇을 바꿨나?" → 문서에 없는 내용입니다</td></tr><tr><td>숫자를 잘못 읽음</td><td>1</td><td>"어텐션이 없으면 100스텝 때 정확도가 얼마였나?" → 97.7%였다. [6]</td></tr><tr><td>얼버무림</td><td>1</td><td>"최대 학습률은 어떻게 고르나?" → 23일차에 다루어진 내용에서 제시되어 있습니다</td></tr></tbody>
+</table>
+<p>대부분 문서에 답이 있는데도 물러섰다. 두 가지 원인을 의심할 수 있다. 관련 없는 문서 두 개가 섞여 15억 개짜리 작은 모델이 헷갈렸거나, 지시문이 거절을 너무 강조했거나.</p></li>
+  <li><b>읽기 단계 고치기.</b> 두 처방을 따로 시험한다. 하나는 문서를 1개만 주는 것이고, 하나는 문서 3개를 그대로 두고 답하기 전에 근거 문장을 옮겨 쓰게 하는 것이다.
+<pre><code class="language-plaintext">문서를 읽고 질문에 답하라. 먼저 '근거:' 뒤에 질문과 가장 관련 있는 문장을 문서에서 그대로 옮겨 쓰고,
+다음 줄에 '답:'을 쓰고 그 문장에 근거해 한 문장으로 답하라.
+관련된 문장이 하나도 없을 때만 '답: 문서에 없는 내용입니다'라고 쓰라.</code></pre>
+<table>
+  <thead><tr><th>방법</th><th>맞힌 질문 (18개 중)</th><th>거절 (4개 중)</th><th>남은 오답</th></tr></thead>
+  <tbody><tr><td>처음 (문서 3개)</td><td>10개</td><td>4개</td><td>지나친 거절 6, 그 밖 2</td></tr><tr><td><b>문서 1개만</b></td><td><b>16개</b></td><td>4개</td><td>검색이 1위를 놓친 질문에서 엉뚱한 문서로 답을 지어냄 1, 얼버무림 1</td></tr><tr><td><b>근거 먼저 쓰기 (문서 3개)</b></td><td><b>16개</b></td><td>4개</td><td>비슷한 숫자 둘을 혼동 1, 지나친 거절 1</td></tr></tbody>
+</table>
+<p>모델도 검색기도 그대로인데 둘 다 10개에서 16개로 늘었고, 답이 없는 질문을 거절하는 능력도 유지했다. 점수는 비슷해도 성질이 다르다. 문서를 줄이면 빠르고 단순하지만 검색이 한 번 빗나가면 끝이다. 근거를 먼저 쓰게 하면 출력이 길어 두 배쯤 느리지만, 검색 순위에 덜 의존하고 사람이 근거를 바로 확인할 수 있다. 문서가 수만 개라면 1위만 믿기 어려우므로 뒤의 방법이 알맞다.</p></li>
+</ol>
+<div class="box warn" data-title="가장 위험한 오답은 남았다"><p>문서 3개를 주면 근거를 먼저 쓰게 해도 "어텐션이 없으면 100스텝 때 정확도가 얼마였나?"에 97.7%라고 답한다. 문서에는 "어텐션이 있으면 97.7%, 없으면 4.7%"라고 적혀 있다. 출처 번호까지 붙은 그럴듯한 오답이라, "모른다"는 답보다 훨씬 위험하다. 숫자가 중요한 시스템이라면 답과 근거를 나란히 보여 주고 사람이 확인하게 해야 한다.</p></div>
+<div class="box note" data-title="이 프로젝트의 수치"><p>수치는 노트북을 실행해 얻었다(CPU, 1부 15분, 2부 8분 안팎). 1부와 2부는 따로 실행했다. 2부의 점수는 질문 18개로 잰 것이라 하나가 5.6%p에 해당하고, 같은 질문으로 방법을 골랐으므로 실제보다 좋게 나왔을 수 있다. 또 작은 모델은 "답:" 뒤에 근거까지 이어 쓰는 등 형식을 늘 지키지는 않는데, 답이 길수록 정답 문자열이 들어 있을 가능성이 커서 "근거 먼저" 방식의 채점이 조금 후하다. 자기 시스템에서는 고칠 때 보지 않은 질문을 따로 남겨 두고, 답을 직접 읽어 채점한다.</p></div>
 </section>
 
 <h2 data-min="5" data-kind="review">정리</h2>
