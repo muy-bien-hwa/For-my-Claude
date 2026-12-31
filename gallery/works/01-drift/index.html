@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>표류</title>
 <meta name="description" content="표류 — 인터랙티브 웹 디자인 작업.">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500&family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@300;400&display=swap" rel="stylesheet">
@@ -32,7 +32,7 @@
     font-size: clamp(4.2rem, 17vw, 16rem);
     line-height: 1;
     letter-spacing: -.02em;
-    color: #fff;
+    color: var(--bg);
   }
   .readout {
     position: fixed;
@@ -96,9 +96,10 @@
   var pointer = { x: -9999, y: -9999, px: -9999, py: -9999, speed: 0, live: false };
   var bend = 0;
 
-  var INK = '#e6e2d8';
-  var SIG = '#c33c1e';
-  var BG = '#141311';
+  var INK = '#141412';
+  var SIG = '#b8402a';
+  var BG = '#ffffff';
+  var FADE = 'rgba(255,255,255,0.055)';   /* 자취를 지우지 않고 얇게 덮는 색 — 바탕과 같아야 한다 */
 
   function count() {
     var area = W * H;
@@ -153,7 +154,7 @@
 
   function step(now) {
     // 자취를 남기기 위해 지우지 않고 얇게 덮는다
-    ctx.fillStyle = 'rgba(20,19,17,0.055)';
+    ctx.fillStyle = FADE;
     ctx.fillRect(0, 0, W, H);
 
     ctx.lineWidth = 1;

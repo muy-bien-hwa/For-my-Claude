@@ -116,6 +116,35 @@ a { color: inherit; text-decoration: none; }
   transform: translate(-50%, -50%) translate3d(0px, var(--y), var(--z));
 }
 
+/* ── 기물 — 빈 자리에 놓인 선 상자 ─────────────────────────────── */
+/* 직육면체 하나를 면 여섯 장으로 짓는다. 테두리만 주면 선 그림이 된다.
+   작업보다 옅게 두어 눈이 작업으로 먼저 가게 한다. */
+.thing {
+  pointer-events: none;
+  position: absolute; left: 50%; top: 50%;
+  width: 0; height: 0;
+  transform-style: preserve-3d;
+  transform: translate3d(var(--x), var(--y), var(--z)) rotateY(var(--ry));
+}
+/* 면을 흰색으로 채워 속이 비치지 않게 한다. arrova 의 모형도 흰 면에 검은
+   테두리라, 비워 두면 선반의 구조선과 섞여 무엇이 물건인지 읽히지 않는다.
+   테두리는 작업보다 옅게 — 눈이 작업으로 먼저 가야 한다. */
+.thing__f {
+  position: absolute; left: 50%; top: 50%;
+  background: var(--paper);
+  border: 1px solid #76766f;
+}
+.thing__f--f, .thing__f--b { width: var(--w); height: var(--h); }
+.thing__f--r, .thing__f--l { width: var(--d); height: var(--h); }
+.thing__f--u, .thing__f--d { width: var(--w); height: var(--d); }
+
+.thing__f--f { transform: translate(-50%, -50%) translateZ(calc(var(--d) /  2)); }
+.thing__f--b { transform: translate(-50%, -50%) translateZ(calc(var(--d) / -2)); }
+.thing__f--r { transform: translate(-50%, -50%) translateX(calc(var(--w) /  2)) rotateY(90deg); }
+.thing__f--l { transform: translate(-50%, -50%) translateX(calc(var(--w) / -2)) rotateY(90deg); }
+.thing__f--u { transform: translate(-50%, -50%) translateY(calc(var(--h) / -2)) rotateX(90deg); }
+.thing__f--d { transform: translate(-50%, -50%) translateY(calc(var(--h) /  2)) rotateX(90deg); }
+
 /* ── 작업 — 선반 위에 선 판 ────────────────────────────────────── */
 .piece {
   pointer-events: auto;
@@ -147,8 +176,13 @@ a { color: inherit; text-decoration: none; }
 
 .piece.is-out { --out: calc(90px * var(--s)); }
 .piece.is-out .piece__tag { background: var(--red); color: var(--paper); border-color: var(--red); }
-.piece--wip { opacity: .58; }
-.piece--wip.is-out { --out: calc(26px * var(--s)); }
+/* 준비 중인 작업. 판 자체를 흐리면 뒤의 구조선이 비쳐 깨진 것처럼 보인다.
+   판은 또렷한 흰 카드로 두고, 테두리를 파선으로, 안의 그림만 옅게 한다. */
+.piece--wip { border-style: dashed; }
+.piece--wip canvas { opacity: .46; }
+.piece--wip .piece__tag { color: var(--mute); border-style: dashed; }
+.piece--wip.is-out { --out: calc(30px * var(--s)); }
+.piece--wip.is-out .piece__tag { background: var(--paper); color: var(--ink); border-color: var(--ink); }
 .piece:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 
 /* ── 글자 ──────────────────────────────────────────────────────── */

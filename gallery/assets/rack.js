@@ -22,11 +22,31 @@
   var S = 1, W = BW, H = BH, D = BD;
 
   var turn = -32, target = -32;
-  var pieces = [], entries = [], rows = [];
+  var pieces = [], entries = [], rows = [], things = [];
   var out = null;
 
   /* 작업을 놓을 자리 — 칸(0~2) × 단(0~2). 비는 자리를 남겨 숨을 틔운다. */
   var SLOTS = [[0, 0], [2, 0], [0, 1], [1, 1], [1, 2], [2, 2]];
+
+  /* 빈 세 자리에 놓는 기물. 선으로만 그린 상자다.
+     arrova 의 선반에도 모형과 책이 놓여 있다 — 빈 칸을 비워만 두면 빠진 것처럼 보인다.
+     w·h·d 는 칸 크기에 대한 비율, ry 는 제 자리에서 틀어 놓는 각도. */
+  var THINGS = [
+    /* 책갑 — 뉘어 쌓은 책 세 권. lift 는 제 아래 권들의 두께를 더한 값이다. */
+    { bay: 1, tier: 0, parts: [
+      { w: .50, h: .085, d: .52, x: 0,    z: 0,    ry: -4, lift: 0 },
+      { w: .46, h: .075, d: .48, x: .02,  z: .03,  ry: 3,  lift: .085 },
+      { w: .42, h: .070, d: .45, x: -.01, z: -.02, ry: -7, lift: .160 } ] },
+    /* 함 — 뚜껑 있는 궤. 뚜껑은 몸 높이(.30)만큼 올려 그 위에 앉힌다. */
+    { bay: 2, tier: 1, parts: [
+      { w: .40, h: .30, d: .44, x: 0, z: 0, ry: 11, lift: 0 },
+      { w: .44, h: .04, d: .48, x: 0, z: 0, ry: 11, lift: .30 } ] },
+    /* 지통 — 두루마리를 세워 두는 통. 키를 달리해 둘을 세운다. */
+    { bay: 0, tier: 2, parts: [
+      { w: .16, h: .62, d: .16, x: -.15, z: .05,  ry: 0,  lift: 0 },
+      { w: .12, h: .38, d: .12, x: .06,  z: -.06, ry: 24, lift: 0 },
+      { w: .30, h: .055, d: .34, x: .17, z: .09,  ry: -13, lift: 0 } ] }
+  ];
 
   function px(v) { return v.toFixed(1) + 'px'; }
 
@@ -75,6 +95,45 @@
     rack.appendChild(frag);
   }
 
+  /* 선으로만 그린 직육면체. 면 여섯 장에 테두리만 준다. */
+  function prism() {
+    var g = document.createElement('div');
+    g.className = 'thing';
+    ['f', 'b', 'r', 'l', 'u', 'd'].forEach(function (k) {
+      var s = document.createElement('i');
+      s.className = 'thing__f thing__f--' + k;
+      g.appendChild(s);
+    });
+    return g;
+  }
+
+  function buildThings() {
+    THINGS.forEach(function (t) {
+      t.parts.forEach(function (q) {
+        var el = prism();
+        el.dataset.q = JSON.stringify(q);
+        el.dataset.bay = t.bay; el.dataset.tier = t.tier;
+        rack.appendChild(el);
+        things.push(el);
+      });
+    });
+  }
+
+  function placeThings(ys, bayW, tierH) {
+    things.forEach(function (el) {
+      var q = JSON.parse(el.dataset.q);
+      var w = bayW * q.w, h = tierH * q.h, d = D * q.d;
+      var floor = ys[+el.dataset.tier + 1];
+      el.style.setProperty('--w', px(w));
+      el.style.setProperty('--h', px(h));
+      el.style.setProperty('--d', px(d));
+      el.style.setProperty('--x', px((+el.dataset.bay - 1) * bayW + bayW * q.x));
+      el.style.setProperty('--y', px(floor - h / 2 - 1.5 - tierH * (q.lift || 0)));
+      el.style.setProperty('--z', px(D * q.z));
+      el.style.setProperty('--ry', (q.ry || 0) + 'deg');
+    });
+  }
+
   function place() {
     /* 선반 높이 — 위에서 아래로 네 장 */
     var ys = [-H / 2, -H / 6, H / 6, H / 2];
@@ -97,6 +156,7 @@
       el.style.setProperty('--y', px(ys[tier + 1] - ph / 2 - 1.5));
       el.style.setProperty('--z', px(-D * 0.06));
     });
+    placeThings(ys, bayW, tierH);
   }
 
   /* ── 작업 판 ──────────────────────────────────────────────────── */
@@ -192,7 +252,8 @@
   }
   function asciiDraw() {
     if (!aw) return;
-    var t = at * 0.0006, s = '';
+    /* 선반을 돌리면 바탕도 같이 흐른다 */
+    var t = at * 0.0006 + turn * 0.012, s = '';
     for (var y = 0; y < ah; y++) {
       for (var x = 0; x < aw; x++) {
         var v = Math.sin(x * 0.055 + t) * Math.cos(y * 0.10 - t * 0.7)
@@ -207,6 +268,13 @@
   }
 
   /* ── 돌리기 ───────────────────────────────────────────────────── */
+  /* 판은 앞면만 그린다. 90도를 넘기면 뒤에서 보게 되어 글이 뒤집힌다.
+     다만 90도 가까이 가면 판이 모로 서서 아무것도 읽히지 않으므로,
+     52도에서 묶는다 — 이쯤이 선반 안쪽을 들여다볼 수 있으면서
+     판의 앞면도 아직 충분히 보이는 한계다. (cos52° ≈ 0.62) */
+  var LIMIT = 52;
+  function clamp(v) { return Math.max(-LIMIT, Math.min(LIMIT, v)); }
+
   function loop(now) {
     var d = target - turn;
     if (Math.abs(d) > 0.01) {
@@ -221,7 +289,7 @@
     room.addEventListener('wheel', function (ev) {
       ev.preventDefault();
       var d = Math.abs(ev.deltaY) > Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
-      target += d * 0.16;
+      target = clamp(target + d * 0.16);
     }, { passive: false });
 
     var drag = null;
@@ -232,7 +300,7 @@
       room.setPointerCapture(ev.pointerId);
     });
     room.addEventListener('pointermove', function (ev) {
-      if (drag) target = drag.t + (ev.clientX - drag.x) * 0.3;
+      if (drag) target = clamp(drag.t + (ev.clientX - drag.x) * 0.3);
     });
     function end() { drag = null; room.classList.remove('is-drag'); }
     room.addEventListener('pointerup', end);
@@ -242,8 +310,8 @@
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       var t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (ev.key === 'ArrowRight') { ev.preventDefault(); target += 22; }
-      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); target -= 22; }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); target = clamp(target + 22); }
+      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); target = clamp(target - 22); }
       else if (ev.key === 'Escape' && out) out.__on ? out.__on(false) : out.classList.remove('is-out');
     });
   }
@@ -252,6 +320,7 @@
     if (!rack) return;
     Runner.palette({ ink: '#141412', dim: '#c2c2bc', sig: '#b8402a', bg: '#ffffff' });
     skeleton();
+    buildThings();
     buildIndex();
     buildPieces();
     fit();
