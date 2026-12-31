@@ -9,7 +9,7 @@
 <p>어제 만든 베이스라인에서 출발해 모델을 개선하고, 평가하고, 보고서로 마무리한다. 예시 프로젝트는 "레이블이 2,000개뿐일 때의 감성 분류"다. 같은 노트북의 4~7단계가 오늘의 범위다.</p>
 <div class="flow"><div>가설</div><div>하나만 바꿔<br>실험</div><div>기록하고<br>비교</div><div class="hl">틀린 예<br>들여다보기</div><div>다음 가설</div></div>
 <p><a class="colab" data-nb="capstone_template.ipynb">Colab에서 노트북 열기</a></p>
-{{RES:note}}
+<div class="box note" data-title="이 페이지의 수치"><p>수치는 노트북을 실행해 얻었다. 검증 환경에 GPU가 없어 CPU(bfloat16 혼합 정밀도)로 모두 50분쯤 걸렸다. 사전학습한 가중치는 저장해 두고 나머지를 이어서 실행했다.</p></div>
 <h3>완료 기준</h3>
 <ul class="checklist" data-id="w8-project">
   <li>가설을 적고 실험을 세 번 이상 했다. 실험마다 하나만 바꾸었다.</li>
@@ -32,7 +32,7 @@
     <tr><td>학습 곡선이 계속 오른다</td><td>데이터 부족</td><td>레이블을 더 모으기, 레이블 없는 데이터 쓰기</td></tr>
   </tbody>
 </table>
-<h3>예시 프로젝트의 가설</h3>
+<h3>예시 프로젝트의 첫 가설</h3>
 <p>레이블은 2,000개뿐이지만 레이블 없는 리뷰는 10만 개 있다. 46일차의 원리를 직접 써 본다. <b>레이블 없는 리뷰로 언어 모델을 먼저 학습하면, 그 가중치에서 출발한 신경망은 레이블 2,000개로도 TF-IDF를 넘을 것이다.</b> 모델은 45일차의 GPT를 작게 만든 것(4층, 256차원)에 분류 머리를 붙인 것이다. 구조와 미세조정 설정은 그대로 두고 <b>출발점만</b> 바꿔 비교한다.</p>
 <pre><code class="language-python">class ReviewModel(nn.Module):
     """언어 모델 머리(lm)와 분류 머리(cls)를 함께 가진 작은 GPT"""
@@ -42,7 +42,44 @@
     def forward(self, x):                                     # 미세조정: 긍정 로짓
         m = (x != PAD).unsqueeze(-1)
         return self.cls((self.hidden(x) * m).sum(1) / m.sum(1)).squeeze(1)</code></pre>
-{{RES:experiments}}
+<p>언어 모델은 리뷰 10만 개로 2에폭 학습해 학습 퍼플렉서티가 45.5에서 21.0으로 내려갔다. 그다음 레이블 2,000개로 세 가지를 비교한다. 시드 세 개의 평균이다.</p>
+<table>
+  <thead><tr><th>실험</th><th>출발점</th><th>학습하는 부분</th><th>검증 정확도</th></tr></thead>
+  <tbody><tr><td>E1</td><td>무작위</td><td>전체</td><td>69.2 ± 0.4%</td></tr><tr><td>E2</td><td>사전학습</td><td>분류 머리만</td><td>71.2 ± 0.2%</td></tr><tr><td>E3</td><td>사전학습</td><td>전체</td><td><b>75.0 ± 0.3%</b></td></tr><tr><td>E5</td><td colspan="2">E3 시드 평균(75.2%)과 TF-IDF의 평균</td><td>76.7%</td></tr><tr><td>B3</td><td colspan="2">TF-IDF 글자 (어제의 기준)</td><td><b>80.9%</b></td></tr></tbody>
+</table>
+<h3>중간 점검: 가설은 절반만 맞았다</h3>
+<ul>
+  <li><b>맞은 것.</b> 구조와 설정이 같은데 출발점만 바꿔 5.8%p가 올랐다(E1 → E3). 시드 사이의 흔들림(0.3%p)보다 훨씬 크다. 몸통까지 학습하는 편이 나은 것도 예상대로다(E2 → E3).</li>
+  <li><b>틀린 것.</b> 그래도 TF-IDF를 넘지 못했다. 둘을 평균하면 좋아질 것이라는 예상도 빗나갔다. 약한 모델과 섞어 B3보다 낮아졌다. 앙상블은 실력이 비슷한 모델끼리 할 때 효과가 있다(42일차).</li>
+</ul>
+<p>여기서 멈추면 "신경망은 안 된다"가 결론이 된다. 그러나 E1과 E3의 차이는 사전학습이라는 <b>방향</b>이 옳다고 말한다. 그렇다면 부족한 것은 <b>양</b>이다. 우리가 읽힌 글은 리뷰 10만 개, 300만 자 남짓이다. 그래서 가설을 고친다. <b>훨씬 많은 글로 사전학습한 모델을 같은 레이블 2,000개로 미세조정하면 기준선을 넘을 것이다.</b></p>
+<h3>둘째 가설: 더 많이 읽은 모델</h3>
+<p>46일차의 <code>klue/bert-base</code>를 쓴다. 레이블은 그대로 2,000개이고, 학습률 $3 \times 10^{-5}$, 배치 16, 3에폭이다.</p>
+<figure class="fig">
+<svg viewBox="0 0 640 306" width="640" role="img" aria-label="실험별 검증 정확도 막대그래프">
+  <g font-size="12">
+  <line x1="190" y1="10" x2="190" y2="272" class="s-mu" stroke-width="1" opacity=".4"/><text x="190" y="288" text-anchor="middle" class="s-txm" font-size="11">50%</text>
+  <line x1="290" y1="10" x2="290" y2="272" class="s-mu" stroke-width="1" opacity=".4"/><text x="290" y="288" text-anchor="middle" class="s-txm" font-size="11">60%</text>
+  <line x1="390" y1="10" x2="390" y2="272" class="s-mu" stroke-width="1" opacity=".4"/><text x="390" y="288" text-anchor="middle" class="s-txm" font-size="11">70%</text>
+  <line x1="490" y1="10" x2="490" y2="272" class="s-mu" stroke-width="1" opacity=".4"/><text x="490" y="288" text-anchor="middle" class="s-txm" font-size="11">80%</text>
+  <line x1="590" y1="10" x2="590" y2="272" class="s-mu" stroke-width="1" opacity=".4"/><text x="590" y="288" text-anchor="middle" class="s-txm" font-size="11">90%</text>
+  <rect x="190" y="14" width="18.0" height="17" rx="2" class="s-f2"/><text x="182" y="27" text-anchor="end" class="s-tx">B0 다수 클래스</text><text x="214.0" y="27" class="s-tx" font-size="11">51.8</text>
+  <rect x="190" y="40" width="145.0" height="17" rx="2" class="s-f2"/><text x="182" y="53" text-anchor="end" class="s-tx">B1 키워드 규칙</text><text x="341.0" y="53" class="s-tx" font-size="11">64.5</text>
+  <rect x="190" y="66" width="204.0" height="17" rx="2" class="s-f2"/><text x="182" y="79" text-anchor="end" class="s-tx">B2 TF-IDF 단어</text><text x="400.0" y="79" class="s-tx" font-size="11">70.4</text>
+  <rect x="190" y="92" width="309.0" height="17" rx="2" class="s-orgf"/><text x="182" y="105" text-anchor="end" class="s-tx">B3 TF-IDF 글자</text><text x="505.0" y="105" class="s-tx" font-size="11">80.9</text>
+  <rect x="190" y="118" width="192.0" height="17" rx="2" class="s-f2"/><text x="182" y="131" text-anchor="end" class="s-tx">E1 처음부터 학습</text><text x="388.0" y="131" class="s-tx" font-size="11">69.2</text>
+  <rect x="190" y="144" width="212.0" height="17" rx="2" class="s-f2"/><text x="182" y="157" text-anchor="end" class="s-tx">E2 사전학습 + 머리만</text><text x="408.0" y="157" class="s-tx" font-size="11">71.2</text>
+  <rect x="190" y="170" width="250.0" height="17" rx="2" class="s-f2"/><text x="182" y="183" text-anchor="end" class="s-tx">E3 사전학습 + 전체</text><text x="446.0" y="183" class="s-tx" font-size="11">75.0</text>
+  <rect x="190" y="196" width="267.0" height="17" rx="2" class="s-f2"/><text x="182" y="209" text-anchor="end" class="s-tx">E5 E4 + TF-IDF</text><text x="463.0" y="209" class="s-tx" font-size="11">76.7</text>
+  <rect x="190" y="222" width="360.0" height="17" rx="2" class="s-acf"/><text x="182" y="235" text-anchor="end" class="s-tx">E6 BERT 미세조정</text><text x="556.0" y="235" class="s-tx" font-size="11">86.0</text>
+  <rect x="190" y="248" width="366.0" height="17" rx="2" class="s-acf"/><text x="182" y="261" text-anchor="end" class="s-tx">E7 E6 시드 평균</text><text x="562.0" y="261" class="s-tx" font-size="11">86.6</text>
+  <line x1="498.5" y1="10" x2="498.5" y2="272" class="s-org" stroke-width="1.3" stroke-dasharray="4 3"/>
+  </g>
+</svg>
+<figcaption>모든 실험의 검증 정확도. 주황은 넘어야 할 기준선, 파랑은 둘째 가설의 결과다.</figcaption>
+</figure>
+<p>E6은 <b>86.0 ± 0.3%</b>로 기준선을 5.2%p 넘었고, 시드 세 개의 예측을 평균한 E7은 86.6%다. 레이블을 하나도 더 모으지 않았다. 42일차에 레이블 14만 개로 얻은 87% 안팎에 2,000개로 거의 다가섰다.</p>
+<div class="box key" data-title="실패한 실험의 쓸모"><p>E1~E5를 건너뛰고 바로 BERT를 썼어도 같은 점수가 나왔을 것이다. 그러나 왜 되는지는 몰랐을 것이다. 출발점만 바꾼 비교가 있었기에 "사전학습의 방향은 맞고 양이 모자랐다"고 말할 수 있다. 보고서에는 실패한 실험도 한 줄씩 남긴다.</p></div>
 
 <h2 data-min="25" data-kind="project">2단계: 최종 평가</h2>
 <p>검증 점수가 가장 높은 설정 하나를 고르고 평가 세트를 한 번 쓴다. 숫자 하나가 아니라 구간으로 말한다. 평가 표본을 복원 추출해 정확도를 다시 재는 일을 2,000번 반복하면(부트스트랩) 그 2.5%와 97.5% 지점이 95% 신뢰구간이다.</p>
@@ -72,7 +109,14 @@ p, n = paired_test(new, base)
 print(f"차이 {new.mean() - base.mean():+.3f},  답이 갈린 표본 {n}개,  p = {p:.4f}")
 </code></pre>
 <p>두 신뢰구간이 겹치는데도 짝지은 검정에서는 차이가 뚜렷할 수 있다. 두 모델이 같은 표본에서 함께 맞고 함께 틀리는 부분을 빼고 비교하기 때문이다.</p>
-{{RES:test}}
+<h3>예시 프로젝트의 최종 평가</h3>
+<p>최종 후보는 B3, E4, E5, E7 넷이다. <b>기준선도 후보에 넣는다.</b> 새로 만든 모델만 놓고 고르면 기준선보다 나쁜 모델을 내놓을 수 있다. E5까지만 했을 때 후보에서 B3를 뺐다면 실제로 그렇게 되었을 것이다. 검증 점수가 가장 높은 E7을 골라 평가 리뷰 5,000개로 한 번 잰다.</p>
+<table>
+  <thead><tr><th>모델</th><th>검증 정확도</th><th>평가 정확도</th><th>95% 신뢰구간</th></tr></thead>
+  <tbody><tr><td>B3 TF-IDF 글자</td><td>80.9%</td><td>76.5%</td><td>75.4~77.7%</td></tr><tr><td><b>E7 BERT 시드 3개 평균</b></td><td>86.6%</td><td><b>84.5%</b></td><td>83.5~85.6%</td></tr></tbody>
+</table>
+<p>차이는 8.1%p이고, 이름표를 바꾸는 10,000번의 순열 중 이만한 차이가 나온 적이 한 번도 없었다($p < 0.0001$). 성공 기준 두 가지(80% 이상, 베이스라인보다 유의하게 높음)를 모두 만족한다.</p>
+<p>두 모델 모두 평가 점수가 검증보다 낮다. 검증 표본은 2,000개라 표준오차가 0.9%p쯤이고, 이 표본으로 여러 번 비교하고 골랐다. 검증 점수로 보고했다면 성능을 2~4%p 부풀렸을 것이다. 평가 세트를 따로 남겨 두는 이유다.</p>
 
 <h2 data-min="30" data-kind="project">3단계: 오류 분석</h2>
 <p>점수 하나에는 무엇을 고쳐야 하는지가 들어 있지 않다. <dfn data-t="error-analysis">오류 분석</dfn>은 틀린 예를 직접 읽고 유형으로 나누어, 가장 많은 오류를 만드는 원인을 찾는 일이다.</p>
@@ -82,7 +126,67 @@ print(f"차이 {new.mean() - base.mean():+.3f},  답이 갈린 표본 {n}개,  p
   <li><b>고쳤을 때의 이득.</b> 오류가 100개이고 그중 "부정어" 유형이 8개라면, 그 문제를 완벽히 풀어도 오류는 8%만 준다. 많은 유형부터 고친다.</li>
   <li><b>레이블 의심.</b> 모델이 아주 확신하고 틀린 예에는 레이블이 잘못된 것이 섞여 있다.</li>
 </ol>
-{{RES:errors}}
+<h3>예시 프로젝트의 오류 분석</h3>
+<table>
+  <thead><tr><th>구간</th><th>개수</th><th>최종 모델</th><th>베이스라인</th></tr></thead>
+  <tbody><tr><td>전체</td><td>5,000</td><td>84.5%</td><td>76.5%</td></tr><tr><td>20자 이하</td><td>1,779</td><td><b>81.3%</b></td><td>75.9%</td></tr><tr><td>60자 초과</td><td>714</td><td><b>88.8%</b></td><td>78.0%</td></tr><tr><td>부정어 포함 (안·못·않·없)</td><td>1,081</td><td><b>86.8%</b></td><td>77.8%</td></tr><tr><td>실제 긍정</td><td>2,547</td><td>85.6%</td><td>71.1%</td></tr><tr><td>실제 부정</td><td>2,453</td><td>83.4%</td><td>82.0%</td></tr></tbody>
+</table>
+<ul>
+  <li><b>길수록 잘한다.</b> 최종 모델의 이득은 60자가 넘는 리뷰(+10.8%p)와 부정어가 든 리뷰(+9.0%p)에서 가장 크다. 단어를 세는 방법이 놓치는 문맥을 읽는다는 뜻이다.</li>
+  <li><b>짧은 리뷰가 약점이다.</b> 20자 이하는 81.3%에 그친다. 단서가 적어 사람도 어려운 경우가 많다.</li>
+</ul>
+<p>가장 확신하고 틀린 여덟 개를 직접 읽었다.</p>
+<table>
+  <thead><tr><th>리뷰</th><th>레이블</th><th>긍정 확률</th><th>유형</th></tr></thead>
+  <tbody><tr><td>이거 송어 찍은 감독 맞어? 정말 실망이다.</td><td>긍정</td><td>0.00</td><td rowspan="5">레이블이 의심스럽다. 별점을 잘못 눌렀거나 글과 별점이 다르다</td></tr><tr><td>그래픽티 나는 괴물 허술한 스토리 허무한 결말 어색한 연기</td><td>긍정</td><td>0.00</td></tr><tr><td>와 이거 대박!너무 재밌는거 아냐!!강추 강추!소장용으로 강추!연인과함께 강추!</td><td>부정</td><td>1.00</td></tr><tr><td>너무재밌는영화 꼭보세요</td><td>부정</td><td>1.00</td></tr><tr><td>너무너무 웃기는 영화 꼭 보셈</td><td>부정</td><td>1.00</td></tr><tr><td>어릴때 꽤 잼있게 본 기억이</td><td>부정</td><td>1.00</td><td rowspan="2">애매하다. 글만으로는 별점을 알 수 없다</td></tr><tr><td>역시 사람은 겉모습 만으로는 판단하지 말라는 교훈을 주는 영화</td><td>부정</td><td>1.00</td></tr><tr><td>진짜 믿고 보는 배우란 없다란걸 또 한번 느끼게 해주는 영화다!!</td><td>부정</td><td>1.00</td><td>모델의 잘못. "믿고 보는 배우"에 끌려 "없다"를 놓쳤다</td></tr></tbody>
+</table>
+<p>여덟 개 중 모델이 분명히 틀린 것은 하나뿐이다. 이 데이터에서 100%는 가능하지도, 바람직하지도 않다. 더 올리고 싶다면 모델보다 먼저 평가 세트의 레이블을 점검해야 한다.</p>
+<h3>확률을 믿어도 되는가</h3>
+<figure class="fig">
+<svg viewBox="0 0 640 250" width="640" role="img" aria-label="모델의 확률과 실제 정확도">
+  <g font-size="12">
+  <line x1="62" y1="204.0" x2="624" y2="204.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="208.0" text-anchor="end" class="s-txm" font-size="11">40</text>
+  <line x1="62" y1="172.3" x2="624" y2="172.3" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="176.3" text-anchor="end" class="s-txm" font-size="11">50</text>
+  <line x1="62" y1="140.7" x2="624" y2="140.7" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="144.7" text-anchor="end" class="s-txm" font-size="11">60</text>
+  <line x1="62" y1="109.0" x2="624" y2="109.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="113.0" text-anchor="end" class="s-txm" font-size="11">70</text>
+  <line x1="62" y1="77.3" x2="624" y2="77.3" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="81.3" text-anchor="end" class="s-txm" font-size="11">80</text>
+  <line x1="62" y1="45.7" x2="624" y2="45.7" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="49.7" text-anchor="end" class="s-txm" font-size="11">90</text>
+  <line x1="62" y1="14.0" x2="624" y2="14.0" class="s-mu" stroke-width="1" opacity=".45"/>
+  <text x="56" y="18.0" text-anchor="end" class="s-txm" font-size="11">100</text>
+  <line x1="62.0" y1="14" x2="62.0" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="62.0" y="220" text-anchor="middle" class="s-txm" font-size="11">50</text>
+  <line x1="174.4" y1="14" x2="174.4" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="174.4" y="220" text-anchor="middle" class="s-txm" font-size="11">60</text>
+  <line x1="286.8" y1="14" x2="286.8" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="286.8" y="220" text-anchor="middle" class="s-txm" font-size="11">70</text>
+  <line x1="399.2" y1="14" x2="399.2" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="399.2" y="220" text-anchor="middle" class="s-txm" font-size="11">80</text>
+  <line x1="511.6" y1="14" x2="511.6" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="511.6" y="220" text-anchor="middle" class="s-txm" font-size="11">90</text>
+  <line x1="624.0" y1="14" x2="624.0" y2="204" class="s-mu" stroke-width="1" opacity=".3"/>
+  <text x="624.0" y="220" text-anchor="middle" class="s-txm" font-size="11">100</text>
+  <rect x="62" y="14" width="562" height="190" fill="none" class="s-mu" stroke-width="1"/>
+  <polyline points="62.0,172.3 624.0,14.0" class="s-mu" stroke-width="2" fill="none" stroke-dasharray="4 4"/>
+  <polyline points="116.0,183.1 229.5,170.4 344.1,153.3 458.8,136.6 610.5,46.6" class="s-ac" stroke-width="2" fill="none"/>
+  <g class="s-acf"><circle cx="116.0" cy="183.1" r="2.6"/><circle cx="229.5" cy="170.4" r="2.6"/><circle cx="344.1" cy="153.3" r="2.6"/><circle cx="458.8" cy="136.6" r="2.6"/><circle cx="610.5" cy="46.6" r="2.6"/></g>
+  <rect x="66" y="18" width="107.3" height="42" class="s-bg" stroke-width="0.8" opacity=".92"/>
+  <line x1="72" y1="30" x2="96" y2="30" class="s-mu" stroke-width="2" stroke-dasharray="4 4"/>
+  <text x="102" y="34" class="s-tx" font-size="11">완벽한 보정</text>
+  <line x1="72" y1="48" x2="96" y2="48" class="s-ac" stroke-width="2"/>
+  <text x="102" y="52" class="s-tx" font-size="11">최종 모델</text>
+  <text x="343.0" y="242" text-anchor="middle" class="s-txm">모델이 말한 확률 (%)</text>
+  <text x="14" y="109.0" text-anchor="middle" class="s-txm" transform="rotate(-90 14 109.0)">실제 정확도 (%)</text>
+  </g>
+</svg>
+<figcaption>모델이 말한 확률과 실제 정확도. 점선에 가까울수록 확률을 그대로 믿을 수 있다.</figcaption>
+</figure>
+<p>최종 모델은 지나치게 자신 있다. 5,000개 중 4,272개에 0.9가 넘는 확률을 주었고(평균 0.988) 실제 정확도는 89.7%였다. 0.8~0.9라고 말한 것은 61%만 맞았다. 순위를 매기는 데는 괜찮지만 "확률이 0.9 이상이면 자동으로 처리한다"와 같은 규칙에는 그대로 쓸 수 없다. 검증 세트에서 온도 하나를 맞춰 확률을 낮추는 방법(temperature scaling)이 가장 간단한 해결책이다.</p>
 
 <h2 data-min="25" data-kind="project">4단계: 보고서</h2>
 <p>한두 쪽이면 충분하다. 읽는 사람이 결론을 먼저 알 수 있게 쓴다.</p>
@@ -98,7 +202,14 @@ print(f"차이 {new.mean() - base.mean():+.3f},  답이 갈린 표본 {n}개,  p
     <tr><td>재현</td><td>노트북 주소, 실행 시간, 시드, 라이브러리 버전</td><td>직접 다시 실행해 보지 않는다</td></tr>
   </tbody>
 </table>
-{{RES:report}}
+<details class="sol"><summary>보고서 예시</summary>
+<p><b>요약.</b> 레이블이 붙은 영화 리뷰 2,000개만으로 감성 분류기를 만들었다. 대규모 한국어 텍스트로 사전학습한 BERT를 미세조정해 평가 리뷰 5,000개에서 정확도 84.5%(95% 신뢰구간 83.5~85.6%)를 얻었다. 가장 좋은 베이스라인인 글자 단위 TF-IDF(76.5%)보다 8.1%p 높고, 목표한 80%를 넘었다.</p>
+<p><b>문제와 데이터.</b> NSMC에서 5자 이상인 리뷰의 중복을 없앤 뒤 학습 2,000개, 검증 2,000개, 레이블 없음 10만 개로 나누었다. 평가 5,000개는 공식 평가 세트에서 학습 쪽과 겹치지 않는 것만 골라 마지막에 한 번 썼다.</p>
+<p><b>방법.</b> 레이블 없는 리뷰로 작은 GPT를 직접 사전학습하자 처음부터 학습한 것보다 5.8%p 올랐으나(69.2 → 75.0%) 베이스라인(80.9%)에는 못 미쳤다. 사전학습의 양이 부족하다고 보고 <code>klue/bert-base</code>로 바꾸어 검증 86.0%를 얻었고, 시드 세 개를 평균해 최종 모델로 삼았다.</p>
+<p><b>오류와 한계.</b> 이득은 긴 리뷰와 부정어가 든 리뷰에서 가장 컸고, 20자 이하의 짧은 리뷰가 약하다(81.3%). 가장 확신하고 틀린 예의 절반 이상은 레이블이 의심스러웠다. 확률은 실제보다 높게 나오므로 보정 없이 자동 처리의 기준으로 쓰면 안 된다. 영화 리뷰 밖의 글에서는 시험하지 않았다.</p>
+<p><b>다음 단계.</b> (1) 평가 세트에서 의심스러운 레이블 200개를 다시 판정해 성능의 상한을 추정한다. (2) 온도 보정으로 확률을 맞춘다. (3) 54일차의 방법으로 증류하고 양자화해 응답 시간을 줄인다.</p>
+<p><b>재현.</b> <code>capstone_template.ipynb</code>를 처음부터 실행한다. 시드는 0, 1, 2로 고정했다.</p>
+</details>
 
 <h2 data-min="35" data-kind="review">8주를 마치며</h2>
 <p>1주차의 벡터와 미분에서 시작해 직접 만든 언어 모델과 그림을 그리는 모델까지 왔다. 겉모습은 달라도 모든 모델의 뼈대는 같다.</p>
@@ -139,6 +250,6 @@ print(f"차이 {new.mean() - base.mean():+.3f},  답이 갈린 표본 {n}개,  p
 <h2 data-min="5" data-kind="review">확장 과제</h2>
 <ol class="exercises">
   <li>예시 프로젝트의 사전학습 리뷰를 1만, 3만, 10만 개로 바꿔 E3의 검증 정확도를 그려라. 레이블 없는 데이터를 10배 늘리는 것과 레이블을 2배 늘리는 것 중 무엇이 나은가?</li>
-  <li>46일차의 <code>klue/bert-base</code>를 같은 2,000개로 미세조정해 E3와 비교하라. 사전학습 데이터의 양이 만드는 차이를 확인한다.</li>
+  <li>레이블을 200개, 500개, 1,000개로 줄이면 E6와 B3의 차이가 어떻게 변하는가? 레이블이 적을수록 사전학습의 이득이 커지는지 확인하라.</li>
   <li>최종 모델을 54일차의 방법으로 int8로 줄이고 Gradio 데모로 공개하라.</li>
 </ol>
