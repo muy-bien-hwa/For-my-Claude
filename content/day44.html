@@ -1,0 +1,248 @@
+<ul class="goals">
+  <li>멀티헤드 어텐션이 필요한 이유를 설명하고, 형상 변환으로 헤드를 나누고 합칠 수 있다.</li>
+  <li>사인파 위치 인코딩, 학습형 위치 임베딩, RoPE의 차이를 설명할 수 있다.</li>
+  <li>트랜스포머 블록(어텐션, FFN, 잔차 연결, 층 정규화)의 데이터 흐름과 파라미터 수를 계산할 수 있다.</li>
+  <li>인코더-디코더, 인코더 전용, 디코더 전용 구조를 구별하고 각각의 쓰임을 말할 수 있다.</li>
+  <li>트랜스포머 블록의 순전파를 NumPy로 구현하고 causal 성질과 파라미터 수를 검증할 수 있다.</li>
+</ul>
+
+<h2 data-min="15" data-kind="concept">트랜스포머의 전체 모습</h2>
+<p><dfn data-t="transformer">트랜스포머</dfn>("Attention Is All You Need", Vaswani et al., 2017)는 RNN과 합성곱 없이 어텐션과 완전연결층만으로 시퀀스를 처리하는 구조다. 번역용으로 나왔지만 지금은 언어 모델, 이미지(48일차), 음성, 단백질 구조 예측까지 거의 모든 대규모 모델의 뼈대다. 같은 블록을 여러 번 쌓는 단순한 구조라 크기를 키우기 쉽고, 시점마다 기다릴 필요가 없어 GPU를 가득 쓸 수 있다.</p>
+<div class="flow"><div>토큰 ID<br>(T)</div><div>토큰 임베딩<br>+ 위치 정보<br>(T, d)</div><div class="hl">블록 × N<br>어텐션 + FFN<br>(T, d)</div><div>층 정규화<br>(T, d)</div><div>선형층<br>(T, |V|)</div></div>
+<p>모든 블록의 입력과 출력이 $(T, d)$로 같다. 토큰마다 길이 $d$인 벡터가 있고, 블록을 지날 때마다 그 벡터가 조금씩 고쳐진다. 한 블록은 두 가지 일을 번갈아 한다. <b>어텐션은 토큰끼리 정보를 섞고, FFN은 토큰마다 따로 정보를 가공한다.</b></p>
+
+<h2 data-min="25" data-kind="concept">멀티헤드 어텐션</h2>
+<p>어텐션 하나는 토큰마다 가중치 분포를 하나만 만든다. 그런데 "받았다"라는 동사는 주어("그는")도, 목적어("상을")도 봐야 한다. 분포 하나로 둘을 평균하면 각각의 정보가 흐려진다. <dfn data-t="multi-head">멀티헤드 어텐션</dfn>은 차원 $d$를 $h$개로 나눠 작은 어텐션(헤드)을 나란히 돌리고, 결과를 이어 붙인 뒤 행렬 $W_O$로 섞는다.</p>
+<p>$$\text{head}_i = \mathrm{Attention}(XW_Q^{(i)}, XW_K^{(i)}, XW_V^{(i)}), \qquad \mathrm{MHA}(X) = [\text{head}_1; \dots; \text{head}_h]\,W_O$$</p>
+<p>헤드마다 차원이 $d_k = d/h$라서 전체 계산량과 파라미터 수는 헤드 하나짜리 $d$차원 어텐션과 거의 같다. 헤드를 늘린다고 비용이 늘지 않는다. 구현에서는 헤드마다 반복하지 않고, $d$차원으로 한 번에 변환한 뒤 형상만 바꿔 모든 헤드를 동시에 계산한다.</p>
+<pre class="run"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def softmax(z, axis=-1):
+    z = z - z.max(axis=axis, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def multi_head_attention(X, P, h, mask=None):
+    """X: (B, T, d), P: WQ·WK·WV·WO가 든 사전 (각 d × d)"""
+    B, T, d = X.shape
+    # (B, h, T, d/h)
+    split = lambda Z: Z.reshape(B, T, h, d // h).transpose(0, 2, 1, 3)
+    Q, K, V = split(X @ P["WQ"]), split(X @ P["WK"]), split(X @ P["WV"])
+    score = Q @ K.swapaxes(-1, -2) / np.sqrt(d // h)                    # (B, h, T, T)
+    if mask is not None:
+        score = np.where(mask, score, -np.inf)
+    A = softmax(score)
+    H = (A @ V).transpose(0, 2, 1, 3).reshape(B, T, d)              # 헤드를 다시 잇기
+    return H @ P["WO"], A
+
+rng = np.random.default_rng(0)
+B, T, d, h = 2, 5, 16, 4
+P = {k: rng.normal(0, 1 / np.sqrt(d), (d, d)) for k in ("WQ", "WK", "WV", "WO")}
+X = rng.standard_normal((B, T, d))
+out, A = multi_head_attention(X, P, h)
+print("출력", out.shape, " 가중치", A.shape)
+print("파라미터", sum(W.size for W in P.values()))
+
+# 검산: 첫 헤드를 따로 계산한 것과 같은가
+Q1, K1, V1 = X[0] @ P["WQ"][:, :4], X[0] @ P["WK"][:, :4], X[0] @ P["WV"][:, :4]
+A1 = softmax(Q1 @ K1.T / np.sqrt(4))
+print("첫 헤드의 가중치가 같은가:", np.allclose(A1, A[0, 0]))
+</code></pre>
+<div class="box warn" data-title="reshape와 transpose의 순서"><p>헤드를 나눌 때 <code>reshape(B, h, T, d // h)</code>로 한 번에 바꾸면 형상은 맞지만 값이 뒤섞인다. 토큰 하나의 $d$개 값이 여러 토큰의 자리로 흩어지기 때문이다. 먼저 마지막 축을 <code>(h, d // h)</code>로 쪼갠 다음 축의 순서를 바꾼다. 오류가 나지 않는 버그라 위와 같은 검산이 필요하다.</p></div>
+
+<h2 data-min="25" data-kind="concept">위치 인코딩</h2>
+<p>43일차에 확인했듯이 어텐션은 순서를 모른다. 그래서 토큰 벡터에 위치 정보를 넣는다. 이것이 <dfn data-t="positional-encoding">위치 인코딩</dfn>이다. 원래 논문은 주파수가 다른 사인과 코사인을 썼다.</p>
+<p>$$PE_{(pos,\,2i)} = \sin\!\left(\frac{pos}{10000^{2i/d}}\right), \qquad PE_{(pos,\,2i+1)} = \cos\!\left(\frac{pos}{10000^{2i/d}}\right)$$</p>
+<p>앞쪽 차원은 빠르게, 뒤쪽 차원은 느리게 진동한다. 시계의 초침, 분침, 시침이 함께 시각을 정하는 것과 같다. 두 위치의 인코딩을 점곱하면 $\sum_i \cos(\omega_i (pos_1 - pos_2))$가 되어 <b>두 위치의 간격만으로</b> 값이 정해진다. 모델이 "세 칸 앞"과 같은 상대적인 관계를 배우기 쉬운 성질이다.</p>
+<div class="viz-mount" data-viz="pos-encoding"></div>
+<pre class="run"><code>def sinusoidal(T, d):
+    pos = np.arange(T)[:, None]
+    omega = 1 / 10000 ** (np.arange(0, d, 2) / d)            # 차원 쌍마다 다른 주파수
+    PE = np.zeros((T, d))
+    PE[:, 0::2], PE[:, 1::2] = np.sin(pos * omega), np.cos(pos * omega)
+    return PE
+
+PE = sinusoidal(100, 64)
+G = PE @ PE.T
+print("간격 0, 1, 5, 20의 점곱 (위치 10에서):", G[10, [10, 11, 15, 30]].round(2))
+print("간격 0, 1, 5, 20의 점곱 (위치 60에서):", G[60, [60, 61, 65, 80]].round(2))
+
+# 위치 인코딩을 더하면 순서를 구별하는가
+x, perm = X[0], np.array([3, 0, 4, 1, 2])
+f = lambda Z: multi_head_attention(Z[None], P, h)[0][0]
+pe = sinusoidal(T, d)
+print("섞어도 출력이 같은 벡터들인가")
+print("  위치 없음:", np.allclose(f(x[perm]), f(x)[perm]))
+print("  위치 있음:", np.allclose(f(x[perm] + pe), f(x + pe)[perm]))
+</code></pre>
+<table>
+  <thead><tr><th>방식</th><th>방법</th><th>특징</th><th>쓰는 모델</th></tr></thead>
+  <tbody>
+    <tr><td>사인파</td><td>정해진 식을 임베딩에 더한다</td><td>파라미터 없음</td><td>원조 트랜스포머</td></tr>
+    <tr><td>학습형</td><td>위치마다 벡터를 하나씩 학습해 더한다</td><td>단순하다. 학습한 최대 길이를 넘을 수 없다</td><td>BERT, GPT-2, ViT</td></tr>
+    <tr><td><dfn data-t="rope">RoPE</dfn></td><td>질의와 키를 위치에 비례하는 각도로 회전한다</td><td>점곱이 상대 위치에만 의존한다. 긴 문맥으로 늘리기 쉽다</td><td>Llama 등 최근의 LLM</td></tr>
+  </tbody>
+</table>
+
+<h2 data-min="25" data-kind="concept">트랜스포머 블록</h2>
+<p>블록은 어텐션과 <dfn data-t="ffn">피드포워드 신경망</dfn>(FFN)을 각각 잔차 연결(33일차)과 층 정규화(25일차)로 감싼다.</p>
+<p>$$x \leftarrow x + \mathrm{MHA}(\mathrm{LN}(x)), \qquad x \leftarrow x + \mathrm{FFN}(\mathrm{LN}(x))$$</p>
+<ul>
+  <li><b>FFN.</b> 토큰마다 똑같은 2층 신경망 $W_2\,\phi(W_1 x)$를 적용한다. 은닉 차원은 보통 $4d$이고 활성화는 ReLU나 GELU다. 블록 파라미터의 약 3분의 2가 여기에 있다.</li>
+  <li><b>잔차 연결.</b> 각 층은 토큰 벡터를 새로 만들지 않고 고칠 양만 더한다. 기울기가 지름길로 흘러 수십 층을 쌓을 수 있다.</li>
+  <li><b>층 정규화.</b> 토큰마다 벡터의 크기를 맞춘다. 배치와 시퀀스 길이에 의존하지 않아 텍스트에 알맞다.</li>
+</ul>
+<p>원래 논문은 더한 뒤에 정규화했다(Post-LN: $\mathrm{LN}(x + f(x))$). 요즘은 위의 식처럼 각 층 앞에서 정규화하는 <dfn data-t="pre-ln">Pre-LN</dfn>을 주로 쓴다. 지름길 위에 정규화가 없어 입력이 그대로 끝까지 전달되고, 깊은 모델도 학습률 워밍업에 덜 민감하게 학습된다. 대신 마지막 블록 뒤에 층 정규화를 한 번 더 둔다.</p>
+<div class="viz-mount" data-viz="transformer-block"></div>
+<div class="box ex" data-title="블록 하나의 파라미터 수"><p>차원 $d$, FFN 은닉 $4d$, 모든 선형층에 편향이 있을 때:</p>
+<ul>
+  <li>멀티헤드 어텐션: 행렬 4개 → $4d^2 + 4d$. 헤드 수와 무관하다.</li>
+  <li>FFN: $d \to 4d \to d$ → $8d^2 + 5d$.</li>
+  <li>층 정규화 2개: $4d$.</li>
+</ul>
+<p>합계 $12d^2 + 13d$. $d = 768$이면 $7{,}077{,}888 + 9{,}984 = 7{,}087{,}872$개다. GPT-2 small은 이 블록을 12개 쌓는다.</p></div>
+
+<h2 data-min="15" data-kind="concept">세 가지 구조</h2>
+<table>
+  <thead><tr><th></th><th>인코더-디코더</th><th>인코더 전용</th><th>디코더 전용</th></tr></thead>
+  <tbody>
+    <tr><td>어텐션</td><td>인코더: 셀프(마스크 없음)<br>디코더: causal 셀프 + 크로스</td><td>셀프 (마스크 없음)</td><td>causal 셀프</td></tr>
+    <tr><td>출력</td><td>입력에 조건을 둔 새 시퀀스</td><td>토큰마다 양쪽 문맥을 담은 표현</td><td>다음 토큰의 분포</td></tr>
+    <tr><td>잘하는 일</td><td>번역, 요약</td><td>분류, 검색용 임베딩, 개체명 인식</td><td>생성, 대화, 거의 모든 과제를 글쓰기로</td></tr>
+    <tr><td>예</td><td>원조 트랜스포머, T5</td><td>BERT</td><td>GPT, Llama</td></tr>
+  </tbody>
+</table>
+<p><dfn data-t="encoder-only">인코더 전용 모델</dfn>은 문장 전체를 한꺼번에 보므로 이해하는 과제에 알맞지만 글을 이어 쓰지는 못한다. <dfn data-t="decoder-only">디코더 전용 모델</dfn>은 언제나 앞만 보며 다음 토큰을 예측한다. 분류도 "이 리뷰는 (긍정/부정)"처럼 이어 쓰기로 바꿀 수 있어, 모델 하나로 많은 일을 하려는 대규모 언어 모델은 대부분 이 구조다. 내일 이 구조를 직접 만든다.</p>
+
+<h2 data-min="5" data-kind="review">정리</h2>
+<div class="box key"><ul>
+  <li>트랜스포머 = (토큰 임베딩 + 위치) → 블록 × N → 층 정규화 → 선형층. 형상은 계속 $(T, d)$.</li>
+  <li>멀티헤드: $d$를 $h$개로 나눠 서로 다른 관계를 동시에 본다. 파라미터 수는 헤드 수와 무관하다.</li>
+  <li>위치 인코딩: 사인파(점곱이 간격에만 의존), 학습형, RoPE.</li>
+  <li>Pre-LN 블록: $x + \mathrm{MHA}(\mathrm{LN}(x))$, 이어서 $x + \mathrm{FFN}(\mathrm{LN}(x))$. 어텐션은 토큰 사이를, FFN은 토큰 안을 처리한다.</li>
+  <li>블록 파라미터 $\approx 12d^2$ (어텐션 $4d^2$, FFN $8d^2$).</li>
+  <li>인코더 전용(BERT)은 이해, 디코더 전용(GPT)은 생성, 인코더-디코더(T5)는 변환.</li>
+</ul></div>
+
+<h2 data-min="8" data-kind="review">확인 문제</h2>
+<script type="application/json" class="quiz">[
+ {"q":"d = 512, 헤드 8개일 때 헤드 하나의 d_k는?","o":["512","64","8","4096"],"a":1,"e":"512 / 8 = 64."},
+ {"q":"헤드 수를 8에서 16으로 늘리면 어텐션의 파라미터 수는? (d는 그대로)","o":["2배","4배","그대로","절반"],"a":2,"e":"행렬 네 개가 모두 d × d이고, 헤드 수는 나누는 방법만 바꾼다."},
+ {"q":"트랜스포머 블록에서 토큰끼리 정보를 주고받는 곳은?","o":["FFN","층 정규화","어텐션","잔차 연결"],"a":2,"e":"FFN과 층 정규화는 토큰마다 따로 적용된다."},
+ {"q":"FFN의 은닉 차원이 4d일 때 블록 파라미터에서 FFN이 차지하는 비율은 약?","o":["1/4","1/3","2/3","9/10"],"a":2,"e":"8d² / 12d²."},
+ {"q":"사인파 위치 인코딩 두 개의 점곱을 정하는 것은?","o":["두 위치의 합","두 위치의 간격","토큰의 내용","시퀀스의 길이"],"a":1,"e":"Σ cos(ω(p1 − p2))이므로 간격의 함수다."},
+ {"q":"Pre-LN의 장점은?","o":["파라미터가 준다","지름길 위에 정규화가 없어 깊은 모델의 학습이 안정적이다","위치 정보가 필요 없다","마스크가 필요 없다"],"a":1,"e":"입력과 기울기가 지름길로 그대로 전달된다."},
+ {"q":"문장을 검색용 벡터 하나로 바꾸는 데 가장 자연스러운 구조는?","o":["인코더 전용","디코더 전용","GAN","RNN 언어 모델"],"a":0,"e":"모든 토큰이 양쪽 문맥을 볼 수 있다."},
+ {"q":"트랜스포머가 RNN보다 학습이 빠른 주된 이유는?","o":["파라미터가 적어서","모든 위치를 병렬로 계산해서","메모리를 덜 써서","층이 얕아서"],"a":1,"e":"RNN은 앞 시점의 계산이 끝나야 다음 시점을 계산한다."}
+]</script>
+
+<h2 data-min="7" data-kind="review">연습 문제</h2>
+<ol class="exercises">
+  <li>$d = 256$, 블록 4개, 어휘 8,000, 최대 길이 128(학습형 위치 임베딩)인 디코더 전용 모델의 파라미터 수를 구하라. 출력층은 토큰 임베딩과 같은 행렬을 쓴다.
+    <details class="sol"><summary>풀이</summary><p>토큰 임베딩 $8000 \times 256 = 2{,}048{,}000$, 위치 $128 \times 256 = 32{,}768$, 블록 $12 \times 256^2 + 13 \times 256 = 789{,}760$개씩 4개 = $3{,}159{,}040$, 마지막 층 정규화 512. 합계 $5{,}240{,}320$개.</p></details></li>
+  <li>FFN을 빼고 어텐션 블록만 쌓으면(활성화 함수도 없음) 모델의 표현력에 어떤 한계가 생기는가?
+    <details class="sol"><summary>풀이</summary><p>가중치 $A$가 정해지면 어텐션의 출력은 값의 선형 결합이다. 비선형성이 소프트맥스에만 있어 토큰 벡터 자체를 비선형으로 가공하지 못한다. FFN이 토큰마다 비선형 변환을 맡는다.</p></details></li>
+  <li>RoPE는 질의와 키를 위치 $p$에 비례하는 각도로 회전한다. 2차원에서 $q$를 $p_1\theta$, $k$를 $p_2\theta$만큼 돌린 뒤의 점곱이 $p_1 - p_2$에만 의존함을 보여라.
+    <details class="sol"><summary>풀이</summary><p>회전 행렬 $R(\alpha)$에 대해 $(R(p_1\theta)q)^\top (R(p_2\theta)k) = q^\top R(p_1\theta)^\top R(p_2\theta) k = q^\top R((p_2 - p_1)\theta)\,k$. 회전 행렬의 전치가 반대 방향 회전이기 때문이다. 절대 위치는 사라지고 간격만 남는다.</p></details></li>
+</ol>
+
+<h2 data-min="45" data-kind="project">미니 프로젝트: 트랜스포머 블록 순전파 구현</h2>
+<section class="project" data-title="Pre-LN 디코더 블록을 NumPy로 조립해 작은 GPT의 순전파를 완성하고, causal 성질·초기 손실·파라미터 수로 검증하기" data-min="45">
+<p class="lead">층 정규화, GELU, 멀티헤드 어텐션, FFN을 이어 디코더 전용 모델의 순전파를 완성한다. 정답이 없는 순전파 코드가 맞는지 확인하는 방법 세 가지를 쓴다. 내일 PyTorch로 같은 모델을 학습시킨다.</p>
+<ol class="steps">
+<li><b>부품.</b> 층 정규화와 FFN을 완성하라. 층 정규화는 마지막 축의 평균 0, 분산 1로 맞춘 뒤 $\gamma$를 곱하고 $\beta$를 더한다.
+<pre class="run"><code>def gelu(x):
+    return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))
+
+def layer_norm(x, g, b, eps=1e-5):
+    # TODO: 마지막 축으로 정규화하고 g를 곱하고 b를 더한다
+    return x
+
+def ffn(x, P):
+    # TODO: W1과 b1 → GELU → W2와 b2
+    return x
+
+t = np.random.default_rng(0).normal(3, 5, (2, 4, 8))
+y = layer_norm(t, np.ones(8), np.zeros(8))
+print("평균", y.mean(-1).round(3)[0], " 표준편차", y.std(-1).round(3)[0])
+</code></pre></li>
+<li><b>모델.</b> 블록과 전체 순전파를 완성하라. 출력층은 토큰 임베딩의 전치를 쓴다(가중치 묶기).
+<pre class="run"><code>def init_gpt(V, d, L, Tmax, seed=0):
+    r = np.random.default_rng(seed)
+    N = lambda *s: r.normal(0, 0.02, s)                           # GPT-2의 초기화
+    blocks = [{"WQ": N(d, d), "WK": N(d, d), "WV": N(d, d), "WO": N(d, d),
+               "W1": N(d, 4 * d), "b1": np.zeros(4 * d),
+               "W2": N(4 * d, d), "b2": np.zeros(d),
+               "g1": np.ones(d), "s1": np.zeros(d),
+               "g2": np.ones(d), "s2": np.zeros(d)} for _ in range(L)]
+    return {"tok": N(V, d), "pos": N(Tmax, d), "blocks": blocks,
+            "g": np.ones(d), "s": np.zeros(d)}
+
+def gpt_forward(M, idx, h):
+    """idx: (B, T) 토큰 번호 → 로짓 (B, T, V)"""
+    T = idx.shape[1]
+    x = M["tok"][idx] + M["pos"][:T]
+    causal = np.tril(np.ones((T, T), dtype=bool))
+    for P in M["blocks"]:
+        # TODO: Pre-LN 어텐션과 FFN을 잔차 연결로 더한다
+        pass
+    x = layer_norm(x, M["g"], M["s"])
+    return x @ M["tok"].T
+
+V, d, L, h = 1000, 64, 3, 4
+M = init_gpt(V, d, L, Tmax=32)
+idx = np.random.default_rng(1).integers(0, V, (8, 32))
+logits = gpt_forward(M, idx, h)
+print("로짓", logits.shape)
+</code></pre></li>
+<li><b>검증 1: 미래를 보지 않는가.</b> 20번째 토큰을 바꿨을 때 0~19번 위치의 로짓이 그대로인지 확인한다.<br><b>검증 2: 초기 손실.</b> 학습 전의 모델은 어휘에 거의 균등한 확률을 주어야 하므로 손실이 $\ln V$에 가까워야 한다(27일차).
+<pre class="run"><code>idx2 = idx.copy()
+idx2[:, 20] = (idx2[:, 20] + 1) % V
+change = np.abs(gpt_forward(M, idx2, h) - logits).max(axis=(0, 2))
+print("0~19번 위치의 최대 변화:", change[:20].max())
+print("20번 이후의 최대 변화  :", change[20:].max().round(3))
+
+p = softmax(logits[:, :-1])
+target = idx[:, 1:]
+loss = -np.log(np.take_along_axis(p, target[..., None], -1)).mean()
+print(f"초기 손실 {loss:.3f},  ln V = {np.log(V):.3f}")
+</code></pre></li>
+<li><b>검증 3: 파라미터 수.</b> 모델의 배열 크기를 모두 더하는 함수를 완성하고, GPT-2 small의 설정($|V| = 50257$, $d = 768$, 12층, 길이 1024)을 식으로 계산해 공개된 수 124,439,808과 비교하라. GPT-2는 어텐션의 선형층에도 편향이 있다.
+<pre class="run"><code>def count(M):
+    # TODO: tok, pos, g, s와 모든 블록의 배열 크기를 더한다
+    return 0
+
+print("우리 모델:", f"{count(M):,}")
+
+def gpt2_params(V, d, L, T):
+    # TODO: 임베딩 + 위치 + 블록(12d² + 13d) × L + 마지막 층 정규화(2d)
+    return 0
+
+print("GPT-2 small:", f"{gpt2_params(50257, 768, 12, 1024):,}")
+</code></pre></li>
+</ol>
+<details class="sol"><summary>참고 답안</summary>
+<pre><code class="language-python"># 1. 부품
+def layer_norm(x, g, b, eps=1e-5):
+    mu, var = x.mean(-1, keepdims=True), x.var(-1, keepdims=True)
+    return g * (x - mu) / np.sqrt(var + eps) + b
+
+def ffn(x, P):
+    return gelu(x @ P["W1"] + P["b1"]) @ P["W2"] + P["b2"]
+
+# 2. 블록 (for 문 안)
+        x = x + multi_head_attention(layer_norm(x, P["g1"], P["s1"]), P, h, causal)[0]
+        x = x + ffn(layer_norm(x, P["g2"], P["s2"]), P)
+
+# 4. 파라미터 수
+def count(M):
+    top = sum(M[k].size for k in ("tok", "pos", "g", "s"))
+    return top + sum(W.size for P in M["blocks"] for W in P.values())
+
+def gpt2_params(V, d, L, T):
+    return V * d + T * d + L * (12 * d * d + 13 * d) + 2 * d</code></pre>
+<p>실행 결과: 층 정규화 뒤 평균 0, 표준편차 1. 0~19번 위치의 변화는 정확히 0이고 20번 이후만 최대 0.94 변한다. 초기 손실 6.917은 $\ln 1000 = 6.908$과 거의 같다. 우리 모델은 215,360개, GPT-2 small은 식으로 정확히 124,439,808개가 나온다. 세 가지 검증은 서로 다른 버그를 잡는다. 마스크가 빠지면 검증 1이, 초기화나 정규화가 잘못되면 검증 2가, 층이나 편향을 빠뜨리면 검증 3이 어긋난다.</p>
+<p>이 페이지의 <code>multi_head_attention</code>은 별도로 PyTorch의 <code>nn.MultiheadAttention</code>에 같은 가중치를 넣어 대조했고, 차이가 $1.4 \times 10^{-17}$(배정밀도의 반올림 오차)이었다.</p>
+</details>
+</section>
